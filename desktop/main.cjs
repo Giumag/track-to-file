@@ -102,7 +102,7 @@ app.whenReady().then(async () => {
       external: await fetch('http://127.0.0.1:' + (location.port === '49152' ? '49153' : '49152') + '/').then(() => false, () => true)
     }))()`);
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
-      throw Error('Desktop smoke assertion failed');
+      throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     if (process.env.TTF_SMOKE_SCREENSHOT) {
       fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
     }

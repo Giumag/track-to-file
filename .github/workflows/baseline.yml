@@ -66,6 +66,13 @@ jobs:
             END { if (count != 1) exit 1 }
           ' SHASUMS256.txt | sha256sum --strict -c -
           unzip -q "$asset"
+          # Ubuntu hosted runner: configure only the verified Chromium helper.
+          # Electron itself still runs as the unprivileged runner user.
+          test -f chrome-sandbox
+          test ! -L chrome-sandbox
+          sudo chown root:root -- chrome-sandbox
+          sudo chmod 4755 -- chrome-sandbox
+          test "$(stat -c '%u:%g:%a' chrome-sandbox)" = '0:0:4755'
           cd "$GITHUB_WORKSPACE"
           export TTF_PYTHON="$(command -v python)"
           export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-smoke.png"

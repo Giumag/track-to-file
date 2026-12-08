@@ -22,7 +22,7 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
 from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
 from waitress import serve
@@ -31,6 +31,8 @@ from track_matcher import score_candidate, normalize_text
 from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
 from user_state import desktop_data_root, import_legacy_index
 from instance_lock import acquire_instance_lock
+from spotify_links import (SpotifyLinkError, SHORT_HOST, is_music_url, normalize_spotify_http,
+                           open_oembed as urlopen, resolve_short_link)
 
 # Desktop mode is explicit; never put the capability in a URL or child environment.
 SESSION_HEADER = "X-Track-To-File-Session"
@@ -160,30 +162,26 @@ def spotify_uri_to_url(value: str) -> str:
     if not match:
         return value.strip()
     _, entity_type, entity_id = value.split(":", 2)
-    return f"https://open.spotify.com/{entity_type}/{entity_id}"
+    return f"https://open.spotify.com/{entity_type.lower()}/{entity_id}"
 
 
 def resolve_spotify_url(value: str) -> str:
-    value = spotify_uri_to_url(value)
-    parsed = urlparse(value)
-    host = parsed.netloc.lower().split(":", 1)[0]
-    if host != "spotify.link":
-        return value
-
-    try:
-        req = Request(value, headers={"User-Agent": "Mozilla/5.0 SpotifyToMP3LocalApp/3.6.1"})
-        with urlopen(req, timeout=15) as response:
-            return response.geturl()
-    except Exception:
-        return value
+    value = normalize_spotify_http(spotify_uri_to_url(value))
+    if urlsplit(value).hostname == SHORT_HOST:
+        value = resolve_short_link(value)
+    if not is_music_url(value):
+        raise SpotifyLinkError("Usa un link Spotify musicale completo.")
+    return value
 
 
 def canonical_spotify_key(value: str) -> str:
-    value = resolve_spotify_url(value)
-    parsed = urlparse(value)
-    if parsed.scheme in {"http", "https"}:
-        return f"https://{parsed.netloc.lower()}{parsed.path.rstrip('/')}"
-    return value.strip()
+    # Index comparisons must not initiate network requests, including for
+    # historical unresolved short links. New jobs always use resolved URLs.
+    try:
+        parsed = urlsplit(normalize_spotify_http(spotify_uri_to_url(value)))
+    except SpotifyLinkError:
+        return value.strip()
+    return f"https://{parsed.netloc}{parsed.path.rstrip('/')}"
 
 
 def detect_spotify_type(value: str) -> str | None:
@@ -208,18 +206,10 @@ def validate_spotify_input(value: str) -> tuple[bool, str | None]:
         return True, None
 
     try:
-        parsed = urlparse(value)
-    except ValueError:
-        return False, "Link Spotify non valido."
-    if parsed.scheme not in {"http", "https"}:
-        return False, "Inserisci un link Spotify completo oppure un URI spotify:…"
-
-    host = parsed.netloc.lower().split(":", 1)[0]
-    if host not in {"open.spotify.com", "spotify.link", "www.spotify.com"}:
-        return False, "Il link deve appartenere a Spotify."
-
-    entity_type = detect_spotify_type(value)
-    if host in {"open.spotify.com", "www.spotify.com"} and entity_type is None:
+        normalized = normalize_spotify_http(value)
+    except SpotifyLinkError:
+        return False, "Link Spotify non valido. Usa un indirizzo Spotify completo."
+    if urlsplit(normalized).hostname != SHORT_HOST and not is_music_url(normalized):
         return False, "Usa un link Spotify musicale: brano, album/EP/compilation, playlist o artista."
     return True, None
 
@@ -2061,6 +2051,7 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
             jobs[job_id]["started_at"] = now_ts()
 
         add_log(job_id, "Identifico con precisione il contenuto Spotify…")
+        spotify_url = resolve_spotify_url(spotify_url)
         try:
             preview = (fetch_spotify_preview(spotify_url, refresh=True) if options.get("refresh_metadata") else fetch_spotify_preview(spotify_url))
             title = preview["title"]
@@ -2814,6 +2805,16 @@ def api_start():
     except (ValueError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
 
+    try:
+        cached_url = None
+        if not payload.get("refresh_metadata"):
+            with preview_cache_lock:
+                cached = preview_cache.get(spotify_uri_to_url(spotify_url))
+                if cached and time.monotonic() - cached[0] < PREVIEW_TTL:
+                    cached_url = cached[1].get("canonical_url")
+        spotify_url = resolve_spotify_url(cached_url or spotify_url)
+    except (ValueError, OSError) as exc:
+        return jsonify({"error": f"Link Spotify non risolto: {exc}"}), 400
     canonical = canonical_spotify_key(spotify_url)
     options = {
         "bitrate": payload.get("bitrate") if payload.get("bitrate") in {"auto", "128k", "192k", "256k", "320k"} else "auto",

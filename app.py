@@ -48,16 +48,22 @@ app.config["JSON_SORT_KEYS"] = False
 
 
 def local_request_allowed(host, origin=None, fetch_site=None, method="GET"):
-    try:
-        parsed = urlsplit("//" + host)
-        if parsed.hostname not in {"127.0.0.1", "localhost"} or parsed.username or parsed.password or parsed.path or parsed.query or parsed.fragment:
-            return False
-        if parsed.port is not None and parsed.port != PORT:
-            return False
-    except (ValueError, TypeError):
+    """Reject non-loopback authorities and browser cross-origin requests.
+
+    This is defense in depth, not authentication of local processes.
+    A separate per-session capability/private IPC is still required.
+    """
+    if not isinstance(host, str):
         return False
-    if method not in {"GET", "HEAD", "OPTIONS"}:
-        if fetch_site == "cross-site" or (origin is not None and origin.lower() != ("http://" + host).lower()):
+    allowed_hosts = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"}
+    if PORT == 80:
+        allowed_hosts.update({"127.0.0.1", "localhost"})
+    if host.lower() not in allowed_hosts:
+        return False
+    if fetch_site is not None and fetch_site not in {"same-origin", "none"}:
+        return False
+    if origin is not None:
+        if not isinstance(origin, str) or origin.lower() != ("http://" + host).lower():
             return False
     return True
 
@@ -263,6 +269,8 @@ def normalize_destination_root(value: str | None, *, create: bool = False) -> Pa
     protected = (
         RUNTIME_ROOT.resolve(),
         (BASE_DIR / ".venv").resolve(),
+        (BASE_DIR / ".git").resolve(),
+        (BASE_DIR / ".github").resolve(),
         (BASE_DIR / "templates").resolve(),
         (BASE_DIR / "static").resolve(),
     )
@@ -2718,7 +2726,11 @@ def api_system():
 
 @app.post("/api/pick-folder")
 def api_pick_folder():
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Richiesta non valida."}), 400
     try:
         initial = normalize_destination_root(str(payload.get("initial") or ""), create=False)
     except (ValueError, OSError):
@@ -2738,7 +2750,9 @@ def api_pick_folder():
 
 @app.post("/api/preview")
 def api_preview():
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
     if not isinstance(payload, dict):
         return jsonify({"error": "Richiesta non valida."}), 400
     spotify_url = str(payload.get("url", "")).strip()
@@ -2753,7 +2767,9 @@ def api_preview():
 
 @app.post("/api/start")
 def api_start():
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
     if not isinstance(payload, dict):
         return jsonify({"error": "Richiesta non valida."}), 400
     spotify_url = str(payload.get("url", "")).strip()
@@ -2980,7 +2996,9 @@ def api_export(job_id):
         return jsonify({"error": "Download non trovato."}), 404
     if job["status"] in RUNNING_STATUSES:
         return jsonify({"error": "Attendi la fine del download."}), 409
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
     if not isinstance(payload, dict):
         return jsonify({"error": "Richiesta non valida."}), 400
     fmt = str(payload.get("format") or "")
@@ -3206,7 +3224,11 @@ def api_library():
 
 @app.post("/api/library/open")
 def api_library_open():
-    payload = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    if payload is None:
+        payload = {}
+    if not isinstance(payload, dict):
+        return jsonify({"error": "Richiesta non valida."}), 400
     entry_id = str(payload.get("id") or "")
     try:
         index = load_index()

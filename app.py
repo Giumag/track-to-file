@@ -11,6 +11,7 @@ import signal
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -31,6 +32,7 @@ from track_matcher import score_candidate, normalize_text
 from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
 from user_state import desktop_data_root, import_legacy_index
 from instance_lock import acquire_instance_lock
+from provider_environment import prepare_provider_environment, expand_host_path, expand_host_user
 from spotify_links import (SpotifyLinkError, SHORT_HOST, is_music_url, normalize_spotify_http,
                            open_oembed as urlopen, resolve_short_link)
 
@@ -64,6 +66,18 @@ DESKTOP_LOCK_FD = acquire_instance_lock(RUNTIME_ROOT) if SESSION_TOKEN is not No
 LEGACY_ROOT = os.environ.pop("TTF_LEGACY_ROOT", None) if SESSION_TOKEN is not None else None
 if LEGACY_ROOT is not None:
     import_legacy_index(Path(LEGACY_ROOT), INDEX_PATH, DOWNLOAD_ROOT)
+
+# Provider modules derive paths during import. Isolate the dedicated desktop
+# worker once, without changing the parent process or the legacy launcher.
+HOST_HOME = Path.home()
+HOST_ENV = dict(os.environ) if SESSION_TOKEN is not None else None
+PROVIDER_WORK = None
+if HOST_ENV is not None:
+    PROVIDER_WORK, provider_env = prepare_provider_environment(RUNTIME_ROOT, HOST_ENV)
+    for key in HOST_ENV.keys() - provider_env.keys():
+        os.environ.pop(key, None)
+    os.environ.update(provider_env)
+    tempfile.tempdir = provider_env["TMPDIR"]
 
 for directory in (DOWNLOAD_ROOT, ARCHIVE_ROOT, JOBS_ROOT):
     directory.mkdir(parents=True, exist_ok=True)
@@ -276,7 +290,7 @@ def normalize_destination_root(value: str | None, *, create: bool = False) -> Pa
     if not raw:
         path = DOWNLOAD_ROOT
     else:
-        expanded = os.path.expandvars(os.path.expanduser(raw))
+        expanded = expand_host_path(raw, HOST_HOME, HOST_ENV) if HOST_ENV is not None else os.path.expandvars(os.path.expanduser(raw))
         path = Path(expanded)
         if not path.is_absolute():
             raise ValueError("La cartella di destinazione deve essere un percorso assoluto.")
@@ -318,7 +332,7 @@ def destination_profile_key(spotify_url: str, destination_root: Path, layout: st
 def entry_destination_root(entry: dict[str, Any]) -> Path:
     raw = entry.get("destination_root")
     if isinstance(raw, str) and raw.strip():
-        return Path(raw).expanduser().resolve(strict=False)
+        return (Path(expand_host_user(raw, HOST_HOME, HOST_ENV)) if HOST_ENV is not None else Path(raw).expanduser()).resolve(strict=False)
     return DOWNLOAD_ROOT.resolve()
 
 
@@ -565,6 +579,7 @@ def apply_music_folder_template(folder: Path, entity_type: str, title: str) -> N
         try:
             subprocess.Popen(
                 ["mdimport", str(folder)],
+                env=HOST_ENV,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
@@ -902,7 +917,7 @@ def run_process(job_id: str, cmd: list[str]) -> int:
         return -1
     process = subprocess.Popen(
         cmd,
-        cwd=BASE_DIR,
+        cwd=PROVIDER_WORK if PROVIDER_WORK is not None else BASE_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -2490,7 +2505,7 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
 
 def _run_windows_picker_script(script: str, initial: Path) -> tuple[str, Path | None, str]:
     '''Run a PowerShell picker and return (state, path, diagnostic).'''
-    env = os.environ.copy()
+    env = dict(HOST_ENV) if HOST_ENV is not None else os.environ.copy()
     env["SPOTDL_PICKER_DEFAULT"] = str(initial)
     result = subprocess.run(
         [
@@ -2673,6 +2688,7 @@ end run
 '''
         result = subprocess.run(
             ["osascript", "-e", script, str(initial)],
+            env=HOST_ENV,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -3187,9 +3203,9 @@ def open_folder(folder: Path) -> None:
     if os.name == "nt":
         os.startfile(folder)  # type: ignore[attr-defined]
     elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(folder)])
+        subprocess.Popen(["open", str(folder)], env=HOST_ENV)
     else:
-        subprocess.Popen(["xdg-open", str(folder)])
+        subprocess.Popen(["xdg-open", str(folder)], env=HOST_ENV)
 
 
 @app.post("/api/open-folder/<job_id>")

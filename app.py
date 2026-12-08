@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import concurrent.futures
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -28,6 +29,19 @@ from waitress import serve
 
 from track_matcher import score_candidate, normalize_text
 from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
+
+# Desktop mode is explicit; never put the capability in a URL or child environment.
+SESSION_HEADER = "X-Track-To-File-Session"
+SESSION_TOKEN = os.environ.pop("TTF_DESKTOP_SESSION_TOKEN", None)
+if SESSION_TOKEN is not None and not re.fullmatch(r"[0-9a-f]{64}", SESSION_TOKEN):
+    raise RuntimeError("Invalid desktop session configuration.")
+
+
+def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
+    if expected is None:
+        return True  # Legacy browser launcher only; not an authenticated boundary.
+    return isinstance(supplied, str) and bool(re.fullmatch(r"[0-9a-f]{64}", supplied)) and hmac.compare_digest(expected, supplied)
+
 
 BASE_DIR = Path(__file__).resolve().parent
 DOWNLOAD_ROOT = BASE_DIR / "downloads"
@@ -72,6 +86,8 @@ def local_request_allowed(host, origin=None, fetch_site=None, method="GET"):
 def reject_external_requests():
     if not local_request_allowed(request.host, request.headers.get("Origin"), request.headers.get("Sec-Fetch-Site"), request.method):
         return jsonify({"error": "Richiesta non consentita: l'app è solo locale."}), 403
+    if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
+        return jsonify({"error": "Sessione non autorizzata."}), 403
 
 jobs: dict[str, dict[str, Any]] = {}
 jobs_lock = threading.Lock()
@@ -3356,7 +3372,15 @@ def open_browser_when_ready() -> None:
 
 if __name__ == "__main__":
     # Do not silently rename or retag any pre-existing MP3 at application startup.
-    threading.Thread(target=open_browser_when_ready, daemon=True).start()
-    print(f"Spotify to MP3 avviato su http://{HOST}:{PORT}")
-    print("Per chiudere: CTRL+C")
-    serve(app, host=HOST, port=PORT, threads=8)
+    if SESSION_TOKEN is not None:
+        from waitress import create_server
+
+        server = create_server(app, host=HOST, port=0, threads=8)
+        PORT = int(server.effective_port)
+        print(f"TTF_DESKTOP_PORT={PORT}", flush=True)
+        server.run()
+    else:
+        threading.Thread(target=open_browser_when_ready, daemon=True).start()
+        print(f"Spotify to MP3 avviato su http://{HOST}:{PORT}")
+        print("Per chiudere: CTRL+C")
+        serve(app, host=HOST, port=PORT, threads=8)

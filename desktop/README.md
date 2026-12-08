@@ -7,3 +7,5 @@ Developer prerequisites: Python 3.13 with `requirements-ci.txt` (no spotDL), and
 CI verifies the Electron Linux x64 ZIP against its versioned upstream SHASUMS256.txt; independent pinned digest/provenance and full runtime license review are still release gates. Electron 45.6.1 was a completed stable release on 2026-12-03: https://github.com/electron/electron/releases/tag/v45.6.1 . Current patch selection must be reviewed before distribution.
 
 On the disposable Ubuntu CI runner only, the verified Chromium `chrome-sandbox` helper is configured as root-owned with mode 4755, as required by the runtime. Electron and Python run as the ordinary runner user. Never use `--no-sandbox`; Linux distribution sandbox setup remains a packaging acceptance criterion.
+
+The Linux `--smoke` mode uses software rendering for the virtual CI display; normal launches retain default acceleration. The smoke waits for `ready-to-show` and retries only a transient compositor error or an empty screenshot up to three attempts. Screenshot and worker exit remain mandatory CI gates.

@@ -9,6 +9,8 @@ const path = require('node:path');
 // Development-only, read-only spike. No provider runtime or production data.
 const root = path.resolve(__dirname, '..');
 const smoke = process.argv.includes('--smoke');
+// The virtual Linux CI display has no dedicated GPU. Normal launches are unchanged.
+if (smoke && process.platform === 'linux') app.disableHardwareAcceleration();
 let worker, scratch, win, stopping = false;
 const token = randomBytes(32).toString('hex');
 
@@ -89,7 +91,9 @@ app.whenReady().then(async () => {
   win.webContents.on('will-redirect', event => event.preventDefault());
   win.webContents.on('will-attach-webview', event => event.preventDefault());
   win.on('page-title-updated', event => event.preventDefault());
+  const firstPaint = smoke ? new Promise(resolve => win.once('ready-to-show', resolve)) : Promise.resolve();
   await win.loadURL(origin + '/');
+  await firstPaint;
   win.show();
   if (smoke) {
     const unauthenticated = await fetch(origin + '/api/system');
@@ -103,8 +107,21 @@ app.whenReady().then(async () => {
     }))()`);
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
+    console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');
     if (process.env.TTF_SMOKE_SCREENSHOT) {
-      fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
+      let image;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          image = await win.webContents.capturePage();
+          if (image.isEmpty()) throw Error('Empty screenshot');
+          break;
+        } catch (error) {
+          if (attempt === 3 || !['UnknownVizError', 'Empty screenshot'].includes(error.message)) throw error;
+          await new Promise(resolve => setTimeout(resolve, 250));
+        }
+      }
+      fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, image.toPNG());
+      console.log('PASS: non-empty Electron screenshot');
     }
     await stop();
     if (worker.exitCode !== 0) throw Error('Worker did not exit cleanly');

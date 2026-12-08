@@ -61,6 +61,8 @@ jobs:
           python-version: '3.13'
       - name: Native process contention and crash recovery
         run: python tests/test_m1_instance_lock.py
+      - name: Native provider environment and paths
+        run: python tests/test_m1_provider_environment.py
   wheel-candidate:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'm1/dependency-')
     strategy:
@@ -104,8 +106,16 @@ jobs:
           assert source.splitlines().count("spotdl==4.5.2") == 1
           Path("audit-output/input-requirements.txt").write_text(source.replace("spotdl==4.5.2", "spotdl==" + os.environ["SPOTDL_CANDIDATE"]), encoding="utf-8")
           PYTHON
-          python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r audit-output/input-requirements.txt
+          if [[ "$SPOTDL_CANDIDATE" == 4.6.0 ]]; then
+            lock="locks/candidate/${{ matrix.os }}-python313.txt"
+            python -m pip install --dry-run --ignore-installed --only-binary=:all: --require-hashes --index-url https://pypi.org/simple --report audit-output/pip-report.json -r "$lock"
+          else
+            python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r audit-output/input-requirements.txt
+          fi
           python tools/dependency_inventory.py audit-output/pip-report.json audit-output "$SPOTDL_CANDIDATE"
+          if [[ "$SPOTDL_CANDIDATE" == 4.6.0 ]]; then
+            diff -u "$lock" audit-output/candidate-requirements.txt
+          fi
       - name: Verify selected artifact hashes without installing packages
         run: |
           python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d ".candidate-wheels"
@@ -130,6 +140,7 @@ jobs:
           "$candidate" -m pip install --no-index --find-links ".candidate-wheels" --require-hashes -r audit-output/candidate-requirements.txt
           "$candidate" -m pip check
           "$candidate" tests/spotdl_contract_m1.py 2>&1 | tee audit-output/contract.log
+          "$candidate" tests/spotdl_environment_m1.py 2>&1 | tee audit-output/provider-environment.log
       - name: Install system FFmpeg for candidate regression
         if: matrix.spotdl == '4.6.0' && runner.os == 'Linux'
         run: |

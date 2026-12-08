@@ -45,3 +45,19 @@ jobs:
           for test in tests/test_*.py tests/browser_smoke_v36.py tests/http_smoke_m1.py; do
             python "$test"
           done
+  native-instance-lock:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Native process contention and crash recovery
+        run: python tests/test_m1_instance_lock.py

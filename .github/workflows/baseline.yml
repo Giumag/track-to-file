@@ -121,6 +121,17 @@ jobs:
           python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d ".candidate-wheels"
       - name: Collect exact wheel license evidence
         run: python tools/wheel_license_evidence.py audit-output/inventory.json .candidate-wheels audit-output
+      - name: Fetch pinned SpotAPI source for evidence only
+        if: matrix.spotdl == '4.6.0'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Aran404/SpotAPI
+          ref: 2e7c51ccd12ef9b19e214d8a8fa3a4b139355f0b
+          path: .audit-spotapi-source
+          persist-credentials: false
+      - name: Compare exact SpotAPI wheel to pinned source without executing it
+        if: matrix.spotdl == '4.6.0'
+        run: python tools/spotapi_source_evidence.py .audit-spotapi-source .candidate-wheels audit-output/spotapi-source.json
       - name: Audit exact versions against PyPI advisory database
         run: |
           python -m pip install --only-binary=:all: --index-url https://pypi.org/simple pip-audit==2.10.1

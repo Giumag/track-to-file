@@ -29,6 +29,7 @@ from waitress import serve
 
 from track_matcher import score_candidate, normalize_text
 from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
+from user_state import desktop_data_root, import_legacy_index
 
 # Desktop mode is explicit; never put the capability in a URL or child environment.
 SESSION_HEADER = "X-Track-To-File-Session"
@@ -44,12 +45,18 @@ def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
 
 
 BASE_DIR = Path(__file__).resolve().parent
-DOWNLOAD_ROOT = BASE_DIR / "downloads"
-RUNTIME_ROOT = BASE_DIR / ".runtime"
+DATA_ROOT = desktop_data_root(BASE_DIR, home=Path.home(), platform=sys.platform, environ=os.environ) if SESSION_TOKEN is not None else BASE_DIR
+DOWNLOAD_ROOT = DATA_ROOT / "downloads"
+RUNTIME_ROOT = DATA_ROOT / ".runtime"
 ARCHIVE_ROOT = RUNTIME_ROOT / "archives"
 JOBS_ROOT = RUNTIME_ROOT / "jobs"
 INDEX_PATH = RUNTIME_ROOT / "download_index.json"
 LAYOUT_MIGRATION_MARKER = RUNTIME_ROOT / "layout_v3_1.done"
+
+# The desktop parent may explicitly request one import from a stopped legacy app.
+LEGACY_ROOT = os.environ.pop("TTF_LEGACY_ROOT", None) if SESSION_TOKEN is not None else None
+if LEGACY_ROOT is not None:
+    import_legacy_index(Path(LEGACY_ROOT), INDEX_PATH, DOWNLOAD_ROOT)
 
 for directory in (DOWNLOAD_ROOT, ARCHIVE_ROOT, JOBS_ROOT):
     directory.mkdir(parents=True, exist_ok=True)
@@ -280,10 +287,11 @@ def normalize_destination_root(value: str | None, *, create: bool = False) -> Pa
             raise ValueError("La cartella di destinazione deve essere un percorso assoluto.")
 
     path = path.resolve(strict=False)
-    if path == BASE_DIR.resolve():
+    if path == BASE_DIR.resolve() or (SESSION_TOKEN is not None and path == DATA_ROOT.resolve()):
         raise ValueError("Non usare la cartella principale del programma come destinazione: scegli downloads o un'altra cartella.")
     protected = (
         RUNTIME_ROOT.resolve(),
+        (BASE_DIR / ".runtime").resolve(),
         (BASE_DIR / ".venv").resolve(),
         (BASE_DIR / ".git").resolve(),
         (BASE_DIR / ".github").resolve(),

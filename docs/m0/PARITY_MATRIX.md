@@ -1,0 +1,31 @@
+# Functional parity matrix — baseline v3.7
+
+2026-12-08. Evidence refers to unchanged source and original tests rerun locally. PASS-F = deterministic fixture/mock; PASS-R = actual local operation; INSPECTED = source only; NOT RUN = no corresponding real verification. Every row still requires desktop parity before stable.
+
+| Requirement | Baseline implementation / evidence | Observed | Remaining acceptance |
+|---|---|---|---|
+| Spotify track, album, EP, compilation, playlist, artist; URI, locale/embed, short links | `validate_spotify_input`, `detect_spotify_type`, `resolve_spotify_url`; EP/compilation via album; helpers | PASS-F / INSPECTED | Authorized metadata fixtures for each type; real allowed catalog access and redirect validation |
+| Preview title, artwork, canonical URL, refresh and cache | `fetch_spotify_preview`, v361, browser smoke | PASS-F | Real HTTP with authorized metadata; expiry, errors, safe thumbnail policy |
+| Original five providers | `_resolver_provider`: YouTube Music, YouTube, Piped, SoundCloud, Bandcamp | PASS-F resolver; NOT RUN real services | Validate individual provider permissions and availability; explicit disablement if not permitted; no access bypass |
+| Strict title/artists/album/ISRC/duration/explicit/version | `track_matcher.score_candidate`, `resolve_song_candidates`, `is_fast_catalog_match`; matching, helpers, v37 | PASS-F | Golden positive/negative corpus; no relaxed thresholds; ISRC lookup is not proof of same master |
+| Fast path, fallback, retry, cancellation | v37: 14→1 calls, ambiguous candidates rejected, exclusions, simulated rescue; v361 reuse | PASS-F | Authorized real acquisition/controlled source, failure injection, no wrong recording |
+| Manifest ordering, duplicates, coverage, playlist numbering | `merge_spotify_manifests`, `split_duplicate_spotify_url_batches`, `manifest_presence`, v36 and helpers | PASS-F | Multi-disc, duplicate positions, missing catalog entries, exact ordering in desktop |
+| MP3 quality auto/128/192/256/320 kbps | `api_start`, `build_resolved_download_command`; synthetic MP3 in tests | INSPECTED / PASS-R synthetic | ffprobe each quality with authorized input; do not imply source quality improvement |
+| Export WAV, FLAC, M4A/AAC, Opus, Ogg Vorbis, AIFF | `audio_export.export_audio`, `api_export`, v37 real conversions; browser mocked API | PASS-R conversions / PASS-F UI | Single/all selection; duration, codec, tags and supported artwork, source hash unchanged, collisions and failed export recovery |
+| ID3 metadata/cover/ISRC/Spotify URL/track/disc/year/genre | `read_mp3_metadata`, `refresh_mp3_tags`, v37/v361 | PASS-R generated MP3 | Real authorized fixtures incl missing/Unicode tags and reader compatibility |
+| Six layouts: content, flat, album, artist, artist_album, content_artist_album | `OUTPUT_LAYOUTS`, `output_template_for`, helpers/static | PASS-F | Real filesystem on all supported OS; shared directories and case collisions |
+| Destination selector, manual absolute path, remembered settings/reset | `pick_destination_folder`, Windows Shell/WinForms, macOS/Tk fallback; JS localStorage | PASS-F / INSPECTED | Native picker on Windows 10/11, macOS, Linux; canceled/denied/Unicode paths; persisted per-user settings |
+| Naming and file collision safety | `safe_filename_component`, `normalize_downloaded_filenames`, helpers | PASS-F | Real paths case-insensitive, reserved names, long names, collision during write |
+| Index, existing files, legacy matching and reuse | `choose_download_plan`, `manifest_presence`, `update_index_files`, v36/v37 | PASS-F; corrupt index unchanged | Atomicity with crash/concurrent writes, migration and restart, user-owned files untouched |
+| Explicit refresh metadata only | `refresh_mp3_tags`, v37 | PASS-R synthetic | Preserve source, artwork, unrelated files; fault injection/rollback |
+| Progress, track filters, logs, status cache and restore | `api_status`, `status_file_rows`, JS `pollStatus`, `restoreActiveJob`; v36/v361/browser | PASS-F; real Chromium | Real backend, UI responsiveness, stable terminal statuses, restart/crash behavior |
+| Cancellation and retry missing | `api_cancel`, `terminate_job_process`, JS `retryMissingBtn` | PASS-F cancellation of search; INSPECTED OS termination | Cancel live child/process tree, no orphan, retry valid files only |
+| Library, open destination/downloads/export folder | `/api/library`, `/api/open-folder`, `/api/open-downloads`, JS | PASS-F / INSPECTED | Real native shell open, error handling, indexed membership |
+| Single-file download and temporary ZIP | `/file`, `/download`, archive cleanup | INSPECTED | Real HTTP streaming, membership/traversal, cleanup after interrupted client |
+| Clear job safely | `_clear_job`, v36 | PASS-F | Real shared folder, symlinks, TOCTOU, denied permissions, preserve unrelated audio |
+| Local-only API and origin guard | `local_request_allowed`, `reject_external_requests`, v37 | PASS-F | Real HTTP adversarial test, auth capability, redirect validation, no unauthenticated mutation |
+| Launcher/bootstrap/repair and Deno/FFmpeg detection | `bootstrap.py`, START/REPAIR; v361 setup fixture | PASS-F / syntax | Self-contained installers, no setup downloads at run time, offline startup, pinned binaries |
+| OS library metadata integration | `apply_music_folder_template` and README Explorer/Spotlight | INSPECTED | Native OS verification or documented safe equivalent |
+| Local app data, themes, EN/IT, keyboard, notifications, updates, drag/drop, safe shutdown | Original browser UI; desktop additions | NOT RUN / new work | M2–M6 acceptance; no active job interruption, accessibility, update verification |
+
+No row establishes real provider parity or legal permission merely because a mock passes. No universal availability claim. Lossless export from MP3 is transcoding, not lossless acquisition.

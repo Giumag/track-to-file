@@ -11,20 +11,50 @@ const root = path.resolve(__dirname, '..');
 const smoke = process.argv.includes('--smoke');
 // The virtual Linux CI display has no dedicated GPU. Normal launches are unchanged.
 if (smoke && process.platform === 'linux') app.disableHardwareAcceleration();
-let worker, scratch, win, stopping = false;
+let worker, scratch, win, stopping = false, quitAllowed = false;
+let stopPromise, failed = false, smokeComplete = false, crashRequested = false;
+const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const token = randomBytes(32).toString('hex');
 
-async function stop() {
-  if (stopping) return;
+function stop() {
+  if (stopPromise) return stopPromise;
   stopping = true;
-  if (worker && worker.exitCode === null && worker.signalCode === null && worker.pid) {
-    await new Promise(resolve => {
-      const timer = setTimeout(() => worker.kill(), 3000);
-      worker.once('exit', () => { clearTimeout(timer); resolve(); });
-      worker.stdin.end();
-    });
-  }
-  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  stopPromise = (async () => {
+    if (worker && worker.exitCode === null && worker.signalCode === null && worker.pid) {
+      await new Promise((resolve, reject) => {
+        let killDeadline;
+        const onExit = () => { clearTimeout(timer); clearTimeout(killDeadline); resolve(); };
+        const timer = setTimeout(() => {
+          // Only safe for this read-only worker. Never delete state while it is alive.
+          try { worker.kill('SIGKILL'); } catch (error) {
+            worker.removeListener('exit', onExit);
+            reject(error);
+            return;
+          }
+          killDeadline = setTimeout(() => {
+            worker.removeListener('exit', onExit);
+            reject(Error('Worker did not exit; temporary state retained'));
+          }, 3000);
+        }, 3000);
+        worker.once('exit', onExit);
+        worker.stdin.end();
+      });
+    }
+    if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+  })();
+  return stopPromise;
+}
+
+async function fail(error) {
+  if (failed) return;
+  failed = true;
+  console.error(error.message);
+  try {
+    await stop();
+    if (crashRequested && worker.signalCode === 'SIGKILL' && !fs.existsSync(scratch))
+      console.log('PASS: unexpected worker exit cleaned temporary state');
+  } catch (cleanupError) { console.error(cleanupError.message); }
+  app.exit(1);
 }
 
 function start() {
@@ -43,7 +73,7 @@ function start() {
     let buffer = '';
     const timer = setTimeout(() => reject(Error('Worker readiness timed out')), 15000);
     worker.once('error', err => { clearTimeout(timer); reject(err); });
-    worker.once('exit', () => { clearTimeout(timer); reject(Error('Worker exited')); if (win && !stopping) app.exit(1); });
+    worker.once('exit', () => { clearTimeout(timer); reject(Error('Worker exited')); if (win && !stopping) void fail(Error('Unexpected worker exit')); });
     worker.stdout.on('data', chunk => {
       buffer += chunk.toString();
       if (buffer.length > 1024) { clearTimeout(timer); reject(Error('Invalid readiness signal')); return; }
@@ -59,7 +89,18 @@ function start() {
 }
 
 app.on('before-quit', event => {
-  if (!stopping) { event.preventDefault(); stop().then(() => app.quit(), () => app.exit(1)); }
+  if (quitAllowed) return;
+  event.preventDefault();
+  if (stopping) return;
+  stop().then(() => {
+    if (smoke) {
+      if (!smokeComplete || worker.exitCode !== 0 || fs.existsSync(scratch))
+        throw Error('Worker shutdown or temporary cleanup failed');
+      console.log('PASS: real Electron window, worker EOF and temporary cleanup on window close');
+    }
+    quitAllowed = true;
+    app.quit();
+  }).catch(fail);
 });
 app.on('window-all-closed', () => app.quit());
 app.whenReady().then(async () => {
@@ -124,6 +165,11 @@ app.whenReady().then(async () => {
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');
+    if (crashSmoke) {
+      crashRequested = true;
+      if (!worker.kill('SIGKILL')) throw Error('Could not trigger worker crash test');
+      return;
+    }
     if (process.env.TTF_SMOKE_SCREENSHOT) {
       let image;
       for (let attempt = 1; attempt <= 3; attempt++) {
@@ -165,9 +211,7 @@ app.whenReady().then(async () => {
     if (picker.selected !== scratch || !picker.preserved || picker.api.join(',') !== 'pickDirectory' || smokePicks !== 2)
       throw Error('Folder picker IPC/UI smoke failed');
     console.log('PASS: native picker bridge and UI selection/cancel (OS dialog result stubbed)');
-    await stop();
-    if (worker.exitCode !== 0) throw Error('Worker did not exit cleanly');
-    console.log('PASS: real Electron window, authenticated UI, offline gate, sandboxed renderer, worker EOF');
+    smokeComplete = true;
     win.close();
   }
-}).catch(async err => { console.error(err.message); await stop(); app.exit(1); });
+}).catch(fail);

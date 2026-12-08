@@ -78,6 +78,12 @@ jobs:
           export TTF_PYTHON="$(command -v python)"
           export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-smoke.png"
           timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke
+          # An unexpected worker exit must close Electron with a failure status and clean scratch.
+          crash_status=0
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-worker-crash > "$RUNNER_TEMP/ttf-worker-crash.log" 2>&1 || crash_status=$?
+          cat "$RUNNER_TEMP/ttf-worker-crash.log"
+          test "$crash_status" -eq 1
+          grep -Fx 'PASS: unexpected worker exit cleaned temporary state' "$RUNNER_TEMP/ttf-worker-crash.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: desktop-smoke-linux-x64

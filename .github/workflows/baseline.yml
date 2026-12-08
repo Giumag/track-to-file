@@ -1,0 +1,47 @@
+name: Baseline and local security checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Verify immutable baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse baseline-v3.7^{commit})" = 1efce20e119e437a7df68ea214accd7b38a772b6
+          baseline=$(mktemp -d)
+          trap 'rm -rf "$baseline"' EXIT
+          git archive baseline-v3.7 | tar -x -C "$baseline"
+          (cd "$baseline" && sha256sum -c MANIFEST_SHA256_V3_7.txt)
+      - name: Install CI dependencies (no provider runtime)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install -r requirements-ci.txt
+          python -m playwright install --with-deps chromium
+          python -m pip check
+      - name: Syntax
+        run: |
+          python -m compileall -q app.py audio_export.py bootstrap.py track_matcher.py tests
+          node --check static/app.js
+          bash -n START.command REPAIR.command
+      - name: Original tests and new local security checks
+        run: |
+          set -euo pipefail
+          for test in tests/test_*.py tests/browser_smoke_v36.py tests/http_smoke_m1.py; do
+            python "$test"
+          done

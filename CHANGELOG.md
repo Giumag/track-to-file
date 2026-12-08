@@ -86,3 +86,12 @@
 
 - Aggiunti provider e ricerca alternativi per il recupero automatico delle tracce fallite.
 - Aggiunto retry automatico e pulsante per riprovare i mancanti.
+
+## Unreleased — Track to File development checkpoint
+
+- Confirmed project identity, owner-approved GPL-3.0-or-later license and public repository initialization.
+- Preserved the original v3.7 Git tag and merged the public README history.
+- Hardened loopback Host/Origin checks and cross-origin browser request rejection.
+- Protected Git metadata directories from destination selection; reject non-object JSON payloads.
+- Added targeted security regressions and prepared pinned-action CI with a real loopback HTTP smoke test (not executed yet).
+- No installer or stable release; dependency, provider authorization and authenticated IPC work remains open.

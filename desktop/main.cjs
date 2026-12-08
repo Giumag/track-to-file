@@ -15,8 +15,10 @@ let worker, scratch, win, stopping = false, quitAllowed = false;
 let stopPromise, failed = false, smokeComplete = false, crashRequested = false;
 const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const exportSmoke = smoke && process.argv.includes('--smoke-export');
-if (exportSmoke && crashSmoke) throw Error('Incompatible smoke modes');
-const localExport = !smoke && process.argv.includes('--local-export');
+const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
+if ([exportSmoke, crashSmoke, localMenuSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
+const localExport = localMenuSmoke || (!smoke && process.argv.includes('--local-export'));
+let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
 const localToken = randomBytes(32).toString('hex');
 let localBusy = false, closeApproved = false;
@@ -112,11 +114,11 @@ function installLocalMenu(origin) {
     if (localBusy || stopping) return;
     localBusy = true;
     try {
-      const files = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
+      const files = await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
       if (files.canceled || stopping) return;
-      const destination = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+      const destination = await localDialogs.showOpenDialog(win, { properties: ['openDirectory'] });
       if (destination.canceled || stopping) return;
-      const confirmation = await dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Convert'], defaultId: 0, cancelId: 0,
+      const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Convert'], defaultId: 0, cancelId: 0,
         message: `Convert ${files.filePaths.length} authorized MP3 file(s) to ${format.toUpperCase()}?`,
         detail: 'Only use audio you own or have permission to convert. Originals remain unchanged. Output: ' + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return;
@@ -129,10 +131,10 @@ function installLocalMenu(origin) {
         win.setTitle(`Track to File — ${state.completed}/${state.total} ${format.toUpperCase()}`);
         if (state.status === 'running') await new Promise(resolve => setTimeout(resolve, 250));
       } while (state.status === 'running');
-      await dialog.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
+      await localDialogs.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
         message: `Export ${state.status}: ${state.completed}/${state.total}`, detail: [state.folder, ...state.errors].join('\n') });
     } catch (error) {
-      if (!stopping && !win.isDestroyed()) dialog.showErrorBox('Local export', error.message);
+      if (!stopping && !win.isDestroyed()) localDialogs.showErrorBox('Local export', error.message);
     } finally {
       localBusy = false;
       if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — offline prototype'); }
@@ -144,7 +146,7 @@ function installLocalMenu(origin) {
     { label: 'File', submenu: [
       { label: 'Convert local MP3s…', submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
       { label: 'Cancel export after current file', click: async () => {
-        try { await request('/cancel', {}); } catch (error) { if (!stopping) dialog.showErrorBox('Local export', error.message); }
+        try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox('Local export', error.message); }
       } },
       { role: 'quit' },
     ] },
@@ -152,11 +154,12 @@ function installLocalMenu(origin) {
   win.on('close', event => {
     if (!stopping && !confirmClose()) event.preventDefault();
   });
+  return request;
 }
 
 function confirmClose() {
   if (!localExport || !localBusy || closeApproved || !win || win.isDestroyed()) return true;
-  closeApproved = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Keep open', 'Finish and close'], cancelId: 0, defaultId: 0,
+  closeApproved = localDialogs.showMessageBoxSync(win, { type: 'question', buttons: ['Keep open', 'Finish and close'], cancelId: 0, defaultId: 0,
     message: 'Finish any accepted export before closing?' }) === 1;
   return closeApproved;
 }
@@ -169,6 +172,7 @@ app.on('before-quit', event => {
     if (smoke) {
       if (!smokeComplete || worker.exitCode !== 0 || fs.existsSync(scratch))
         throw Error('Worker shutdown or temporary cleanup failed');
+      if (localMenuSmoke) localSmokeFixture.verify();
       console.log(exportSmoke ? 'PASS: export batch drained on window close; temporary cleanup' : 'PASS: real Electron window, worker EOF and temporary cleanup on window close');
     }
     quitAllowed = true;
@@ -225,7 +229,11 @@ app.whenReady().then(async () => {
   await win.loadURL(origin + '/');
   await firstPaint;
   win.show();
-  if (localExport) installLocalMenu(origin);
+  if (localMenuSmoke) {
+    localSmokeFixture = require('./local_menu_smoke.cjs')();
+    localDialogs = localSmokeFixture.dialogs;
+  }
+  const localRequest = localExport ? installLocalMenu(origin) : null;
   if (smoke) {
     const unauthenticated = await fetch(origin + '/api/system');
     if (unauthenticated.status !== 403) throw Error('Unauthenticated request was accepted');
@@ -239,6 +247,14 @@ app.whenReady().then(async () => {
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');
+    if (localMenuSmoke) {
+      const blocked = await win.webContents.executeJavaScript("fetch('/api/local-export', {headers:{'X-Track-To-File-Local-Export':'fake'}}).then(r => r.status)");
+      if (blocked !== 403) throw Error('Renderer reached parent-only export API');
+      await localSmokeFixture.run(win, Menu.getApplicationMenu(), localRequest, () => localBusy);
+      smokeComplete = true;
+      win.close();
+      return;
+    }
     if (crashSmoke) {
       crashRequested = true;
       if (!worker.kill('SIGKILL')) throw Error('Could not trigger worker crash test');

@@ -21,3 +21,27 @@ The Linux real-window smoke closes the window through the normal quit path and c
 Launch with `electron desktop/main.cjs --local-export`. Use File → Convert local MP3s, choose a format, select up to 500 authorized MP3s, select an existing destination outside application data, and confirm. A new output subfolder is retained after closing. The native menu supports cancellation between files; an in-progress file is allowed to finish. Closing asks for confirmation and drains accepted work. The original renderer remains restricted; only the main process can start local exports via a separate capability. The mode still requires developer-installed Python, FFmpeg and dependencies; no installer, online acquisition or production readiness is claimed.
 
 `--smoke --smoke-local-menu` exercises the real Electron menu callbacks and separate parent-only HTTP capability using synthetic MP3s outside the worker profile. OS selection, authorization and close dialog responses are stubbed. It checks all three pre-export cancellation paths, keep-open confirmation, cancellation at a file boundary, and drain on confirmed close; outputs and source hashes are checked after worker cleanup. Actual OS dialog interaction remains a separate manual test.
+
+## Native desktop acceptance
+
+CI #26 on Linux passed the local menu smoke, including source hashes and retained outputs. The Windows x64 CI job now attempts the existing real-window smoke with the same versioned Electron archive and checksum validation; it does not exercise OS dialog interaction or packaging. A hosted runner may lack a usable interactive desktop; record failure rather than disabling the sandbox or claiming a pass.
+
+For manual dialog validation on each native OS, use a verified Electron binary, Python and FFmpeg as described above, and a disposable folder outside the app profile. Generate a synthetic input (or use your own authorized file):
+
+```sh
+ffmpeg -f lavfi -i "sine=frequency=440:duration=5" -n "Test tone.mp3"
+```
+
+Record the OS/version, CPU architecture, commit, Electron/Python/FFmpeg versions and PASS/FAIL/NOT RUN for each step. Launch with `--local-export` (not `--smoke`).
+
+| Step | Expected |
+|---|---|
+| Open File > Convert local MP3s > WAV; cancel file picker | No output or export |
+| Select input; cancel destination picker | No output or export |
+| Select input and existing destination; cancel confirmation | No output or export |
+| Repeat and confirm | New output subfolder, playable WAV, source unchanged |
+| Repeat with multiple synthetic MP3s and cancel during an active batch | Accepted current file finishes; no new file starts after cancellation |
+| Close during an active batch, choose Keep open, then Finish and close | First choice keeps window; second drains accepted work and exits |
+| Reopen app and inspect output folder | Exported files remain; source hashes match pre-test hashes |
+
+Use enough synthetic inputs for the batch to remain active. If it finishes before cancellation or closing, repeat with more inputs and do not mark the active-batch step PASS prematurely. Record screenshots of actual dialogs if possible; keep them free of personal paths and data. A manual pass is separate from the automated smoke and does not qualify as an installer test.

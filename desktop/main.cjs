@@ -14,6 +14,8 @@ if (smoke && process.platform === 'linux') app.disableHardwareAcceleration();
 let worker, scratch, win, stopping = false, quitAllowed = false;
 let stopPromise, failed = false, smokeComplete = false, crashRequested = false;
 const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
+const exportSmoke = smoke && process.argv.includes('--smoke-export');
+if (exportSmoke && crashSmoke) throw Error('Incompatible smoke modes');
 const token = randomBytes(32).toString('hex');
 
 function stop() {
@@ -24,7 +26,7 @@ function stop() {
       await new Promise((resolve, reject) => {
         let killDeadline;
         const onExit = () => { clearTimeout(timer); clearTimeout(killDeadline); resolve(); };
-        const timer = setTimeout(() => {
+        const timer = exportSmoke ? undefined : setTimeout(() => {
           // Only safe for this read-only worker. Never delete state while it is alive.
           try { worker.kill('SIGKILL'); } catch (error) {
             worker.removeListener('exit', onExit);
@@ -40,6 +42,7 @@ function stop() {
         worker.stdin.end();
       });
     }
+    if (exportSmoke && worker?.exitCode !== 0) throw Error('Export test failed; temporary state retained');
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   })();
   return stopPromise;
@@ -60,13 +63,13 @@ async function fail(error) {
 function start() {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
-    TTF_DESKTOP_SPIKE: '1', TTF_DATA_ROOT: scratch };
+    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : '1', TTF_DATA_ROOT: scratch };
   delete env.TTF_LEGACY_ROOT;
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = process.env.TTF_PYTHON;
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
   worker = spawn(python, ['-u', path.join(root, 'app.py')], {
-    cwd: root, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+    cwd: root, env, stdio: ['pipe', 'pipe', exportSmoke ? 'inherit' : 'ignore'], windowsHide: true,
   });
   worker.stdin.on('error', () => {});
   return new Promise((resolve, reject) => {
@@ -96,7 +99,7 @@ app.on('before-quit', event => {
     if (smoke) {
       if (!smokeComplete || worker.exitCode !== 0 || fs.existsSync(scratch))
         throw Error('Worker shutdown or temporary cleanup failed');
-      console.log('PASS: real Electron window, worker EOF and temporary cleanup on window close');
+      console.log(exportSmoke ? 'PASS: export batch drained on window close; temporary cleanup' : 'PASS: real Electron window, worker EOF and temporary cleanup on window close');
     }
     quitAllowed = true;
     app.quit();
@@ -184,6 +187,39 @@ app.whenReady().then(async () => {
       }
       fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, image.toPNG());
       console.log('PASS: non-empty Electron screenshot');
+    }
+    if (exportSmoke) {
+      await win.webContents.executeJavaScript(`(async () => {
+        const until = async predicate => {
+          for (let i = 0; i < 500; i++) {
+            if (await predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          throw Error('Export UI timed out');
+        };
+        sessionStorage.setItem('spotifyMp3.activeJob.v36', JSON.stringify({job_id:'deca0de00001'}));
+        await restoreActiveJob();
+        if (exportToggle.disabled || exportTrack.options.length !== 9) throw Error('Fixture tracks unavailable');
+        exportToggle.click();
+        await pollExport(activeJob);
+        exportFormat.value = 'wav';
+        exportTrack.selectedIndex = 1;
+        exportStart.click();
+        await until(() => exportStatus.textContent.includes('Esportazione completata'));
+        const first = await (await fetch('/api/export/deca0de00001')).json();
+        if (first.status !== 'done' || first.completed !== 1 || first.format !== 'wav') throw Error('Single WAV export failed');
+        exportFormat.value = 'flac';
+        exportTrack.value = '';
+        exportStart.click();
+        await until(async () => {
+          const state = await (await fetch('/api/export/deca0de00001')).json();
+          return state.format === 'flac' && state.status === 'running';
+        });
+      })()`);
+      console.log('PASS: single WAV export through UI; FLAC batch accepted');
+      smokeComplete = true;
+      win.close();
+      return;
     }
     // Exercise the real sandboxed preload, IPC handler and existing UI button.
     // Only the OS dialog result is stubbed; no filesystem mutation is permitted.

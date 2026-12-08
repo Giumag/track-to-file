@@ -47,10 +47,13 @@ def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
     return isinstance(supplied, str) and bool(re.fullmatch(r"[0-9a-f]{64}", supplied)) and hmac.compare_digest(expected, supplied)
 
 
-# Read-only desktop spike: never enable acquisition or mutation.
+# Desktop spike: only the explicit synthetic export test permits mutations.
 DESKTOP_SPIKE = os.environ.pop("TTF_DESKTOP_SPIKE", None)
-if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE != "1" or SESSION_TOKEN is None):
+if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test"} or SESSION_TOKEN is None):
     raise RuntimeError("Invalid desktop spike configuration.")
+
+DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
+DESKTOP_FIXTURE_JOB = "deca0de00001"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_ROOT = desktop_data_root(BASE_DIR, home=Path.home(), platform=sys.platform, environ=os.environ) if SESSION_TOKEN is not None else BASE_DIR
@@ -108,6 +111,11 @@ def reject_external_requests():
     if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
         return jsonify({"error": "Sessione non autorizzata."}), 403
 
+    if DESKTOP_EXPORT_TEST and (
+        (request.method == "GET" and request.path == f"/api/status/{DESKTOP_FIXTURE_JOB}")
+        or (request.method in {"GET", "POST"} and request.path == f"/api/export/{DESKTOP_FIXTURE_JOB}")
+    ):
+        return None
     if DESKTOP_SPIKE and not (
         request.method in {"GET", "HEAD"}
         and (request.path in {"/", "/api/system", "/api/library"} or request.path.startswith("/static/"))
@@ -2997,6 +3005,7 @@ def api_cancel(job_id: str):
 # Local export is a separate job: no network, no changes to the MP3 index.
 exports: dict[str, dict[str, Any]] = {}
 exports_lock = threading.Lock()
+desktop_export_closing = False
 
 
 def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
@@ -3051,6 +3060,8 @@ def api_export(job_id):
     if not ffmpeg:
         return jsonify({"error": "FFmpeg non trovato. Esegui REPAIR e riprova."}), 503
     with exports_lock:
+        if DESKTOP_EXPORT_TEST and desktop_export_closing:
+            return jsonify({"error": "Desktop export test is closing."}), 409
         if safe_job(job_id) is not job:
             return jsonify({"error": "Download non più disponibile."}), 404
         if exports.get(job_id, {}).get("status") == "running":
@@ -3402,14 +3413,33 @@ if __name__ == "__main__":
     if SESSION_TOKEN is not None:
         from waitress import create_server
 
+        if DESKTOP_EXPORT_TEST:
+            from desktop.export_fixture import seed_fixture, verify_fixture
+
+            original_hashes = seed_fixture(sys.modules[__name__])
         server = create_server(app, host=HOST, port=0, threads=8)
         PORT = int(server.effective_port)
         print(f"TTF_DESKTOP_PORT={PORT}", flush=True)
         if DESKTOP_SPIKE:
             # Parent owns stdin. EOF also handles a crashed desktop parent.
-            # Safe only in read-only mode: no jobs or export subprocesses exist.
             def parent_lifetime():
+                global desktop_export_closing
                 sys.stdin.buffer.read()
+                if DESKTOP_EXPORT_TEST:
+                    # Reject new exports atomically, then let accepted work finish.
+                    with exports_lock:
+                        desktop_export_closing = True
+                        active_at_close = any(state["status"] == "running" for state in exports.values())
+                    while True:
+                        with exports_lock:
+                            if not any(state["status"] == "running" for state in exports.values()):
+                                break
+                        time.sleep(0.02)
+                    try:
+                        verify_fixture(sys.modules[__name__], original_hashes, active_at_close)
+                    except Exception as exc:
+                        print(f"Export smoke failed: {exc}", file=sys.stderr, flush=True)
+                        os._exit(1)
                 os._exit(0)
 
             threading.Thread(target=parent_lifetime, daemon=True).start()

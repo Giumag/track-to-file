@@ -102,6 +102,15 @@ jobs:
           set -e
           if test -f audit-output/pip-audit.json; then cat audit-output/pip-audit.json; fi
           exit "$result"
+      - name: Check clean candidate API and CLI offline
+        if: matrix.spotdl == '4.6.0'
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/ttf-contract"
+          candidate="$RUNNER_TEMP/ttf-contract/bin/python"
+          "$candidate" -m pip install --no-index --find-links "$RUNNER_TEMP/ttf-wheels" --require-hashes -r audit-output/candidate-requirements.txt
+          "$candidate" -m pip check
+          "$candidate" tests/spotdl_contract_m1.py 2>&1 | tee audit-output/contract.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

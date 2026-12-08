@@ -90,7 +90,9 @@ jobs:
         with:
           python-version: '3.13'
       - name: Validate inventory helper
-        run: python tests/test_m1_dependency_inventory.py
+        run: |
+          python tests/test_m1_dependency_inventory.py
+          python tests/test_m1_wheel_license_evidence.py
       - name: Resolve production wheel graph without installation
         run: |
           mkdir -p audit-output
@@ -107,6 +109,8 @@ jobs:
       - name: Verify selected artifact hashes without installing packages
         run: |
           python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d ".candidate-wheels"
+      - name: Collect exact wheel license evidence
+        run: python tools/wheel_license_evidence.py audit-output/inventory.json .candidate-wheels audit-output
       - name: Audit exact versions against PyPI advisory database
         run: |
           python -m pip install --only-binary=:all: --index-url https://pypi.org/simple pip-audit==2.10.1
@@ -126,6 +130,22 @@ jobs:
           "$candidate" -m pip install --no-index --find-links ".candidate-wheels" --require-hashes -r audit-output/candidate-requirements.txt
           "$candidate" -m pip check
           "$candidate" tests/spotdl_contract_m1.py 2>&1 | tee audit-output/contract.log
+      - name: Install system FFmpeg for candidate regression
+        if: matrix.spotdl == '4.6.0' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg iproute2 util-linux
+          ffmpeg -version
+      - name: Run Linux candidate regressions with loopback-only networking
+        if: matrix.spotdl == '4.6.0' && runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo unshare --net -- bash -c '
+            set -euo pipefail
+            ip link set lo up
+            exec runuser -u "$1" -- bash tests/run_candidate_regressions.sh
+          ' bash "$(id -un)" 2>&1 | tee audit-output/regression.log
+          .candidate-venv/bin/python -m pip check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

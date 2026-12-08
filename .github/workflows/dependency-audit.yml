@@ -1,0 +1,51 @@
+name: Production dependency inventory (candidate)
+on:
+  pull_request:
+    paths:
+      - requirements.txt
+      - tools/dependency_inventory.py
+      - tests/test_m1_dependency_inventory.py
+      - .github/workflows/dependency-audit.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-wheel-candidate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PIP_NO_INPUT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Validate inventory helper
+        run: python tests/test_m1_dependency_inventory.py
+      - name: Resolve production wheel graph without installation
+        run: |
+          mkdir -p audit-output
+          python -m pip --version
+          python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r requirements.txt
+          python tools/dependency_inventory.py audit-output/pip-report.json audit-output
+      - name: Verify selected artifact hashes without installing packages
+        run: python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d "$RUNNER_TEMP/ttf-wheels"
+      - name: Audit exact versions against PyPI advisory database
+        run: |
+          python -m pip install --only-binary=:all: --index-url https://pypi.org/simple pip-audit==2.10.1
+          set +e
+          python -m pip_audit --strict --no-deps --disable-pip -r audit-output/candidate-requirements.txt --format json --output audit-output/pip-audit.json
+          result=$?
+          set -e
+          if test -f audit-output/pip-audit.json; then cat audit-output/pip-audit.json; fi
+          exit "$result"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: dependency-inventory-linux-python313
+          path: audit-output/
+          if-no-files-found: warn
+          retention-days: 7

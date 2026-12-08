@@ -61,16 +61,25 @@ jobs:
           python-version: '3.13'
       - name: Native process contention and crash recovery
         run: python tests/test_m1_instance_lock.py
-  linux-wheel-candidate:
+  wheel-candidate:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'm1/dependency-')
     strategy:
       fail-fast: false
       matrix:
-        spotdl: ['4.5.2', '4.6.0']
-    runs-on: ubuntu-24.04
+        include:
+          - {os: ubuntu-24.04, spotdl: '4.5.2'}
+          - {os: ubuntu-24.04, spotdl: '4.6.0'}
+          - {os: windows-latest, spotdl: '4.6.0'}
+          - {os: macos-15, spotdl: '4.6.0'}
+          - {os: macos-15-intel, spotdl: '4.6.0'}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     timeout-minutes: 20
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
+      PYTHONUTF8: '1'
       PIP_NO_INPUT: '1'
       SPOTDL_CANDIDATE: ${{ matrix.spotdl }}
     steps:
@@ -86,13 +95,18 @@ jobs:
         run: |
           mkdir -p audit-output
           python -m pip --version
-          grep -Fx 'spotdl==4.5.2' requirements.txt
-          sed "s/^spotdl==4\.5\.2$/spotdl==$SPOTDL_CANDIDATE/" requirements.txt > audit-output/input-requirements.txt
+          python - <<'PYTHON'
+          import os
+          from pathlib import Path
+          source = Path("requirements.txt").read_text(encoding="utf-8")
+          assert source.splitlines().count("spotdl==4.5.2") == 1
+          Path("audit-output/input-requirements.txt").write_text(source.replace("spotdl==4.5.2", "spotdl==" + os.environ["SPOTDL_CANDIDATE"]), encoding="utf-8")
+          PYTHON
           python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r audit-output/input-requirements.txt
           python tools/dependency_inventory.py audit-output/pip-report.json audit-output "$SPOTDL_CANDIDATE"
       - name: Verify selected artifact hashes without installing packages
         run: |
-          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d "$RUNNER_TEMP/ttf-wheels"
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d ".candidate-wheels"
       - name: Audit exact versions against PyPI advisory database
         run: |
           python -m pip install --only-binary=:all: --index-url https://pypi.org/simple pip-audit==2.10.1
@@ -106,15 +120,16 @@ jobs:
         if: matrix.spotdl == '4.6.0'
         run: |
           set -euo pipefail
-          python -m venv "$RUNNER_TEMP/ttf-contract"
-          candidate="$RUNNER_TEMP/ttf-contract/bin/python"
-          "$candidate" -m pip install --no-index --find-links "$RUNNER_TEMP/ttf-wheels" --require-hashes -r audit-output/candidate-requirements.txt
+          python -m venv .candidate-venv
+          candidate=.candidate-venv/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then candidate=.candidate-venv/Scripts/python.exe; fi
+          "$candidate" -m pip install --no-index --find-links ".candidate-wheels" --require-hashes -r audit-output/candidate-requirements.txt
           "$candidate" -m pip check
           "$candidate" tests/spotdl_contract_m1.py 2>&1 | tee audit-output/contract.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: dependency-inventory-linux-python313-spotdl-${{ matrix.spotdl }}
+          name: dependency-inventory-${{ matrix.os }}-python313-spotdl-${{ matrix.spotdl }}
           path: audit-output/
           if-no-files-found: warn
           retention-days: 7

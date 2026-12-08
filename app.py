@@ -30,6 +30,7 @@ from waitress import serve
 from track_matcher import score_candidate, normalize_text
 from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
 from user_state import desktop_data_root, import_legacy_index
+from instance_lock import acquire_instance_lock
 
 # Desktop mode is explicit; never put the capability in a URL or child environment.
 SESSION_HEADER = "X-Track-To-File-Session"
@@ -52,6 +53,10 @@ ARCHIVE_ROOT = RUNTIME_ROOT / "archives"
 JOBS_ROOT = RUNTIME_ROOT / "jobs"
 INDEX_PATH = RUNTIME_ROOT / "download_index.json"
 LAYOUT_MIGRATION_MARKER = RUNTIME_ROOT / "layout_v3_1.done"
+
+# Hold the OS lock before migration or any application-state writes.
+# The descriptor remains open for the entire worker lifetime.
+DESKTOP_LOCK_FD = acquire_instance_lock(RUNTIME_ROOT) if SESSION_TOKEN is not None else None
 
 # The desktop parent may explicitly request one import from a stopped legacy app.
 LEGACY_ROOT = os.environ.pop("TTF_LEGACY_ROOT", None) if SESSION_TOKEN is not None else None

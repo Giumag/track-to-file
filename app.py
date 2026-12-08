@@ -47,13 +47,18 @@ def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
     return isinstance(supplied, str) and bool(re.fullmatch(r"[0-9a-f]{64}", supplied)) and hmac.compare_digest(expected, supplied)
 
 
-# Desktop spike: only the explicit synthetic export test permits mutations.
+# Desktop spike: only explicit export modes permit mutations.
 DESKTOP_SPIKE = os.environ.pop("TTF_DESKTOP_SPIKE", None)
-if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test"} or SESSION_TOKEN is None):
+if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test", "local-export"} or SESSION_TOKEN is None):
     raise RuntimeError("Invalid desktop spike configuration.")
 
 DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
 DESKTOP_FIXTURE_JOB = "deca0de00001"
+DESKTOP_LOCAL_EXPORT = DESKTOP_SPIKE == "local-export"
+LOCAL_EXPORT_TOKEN = os.environ.pop("TTF_LOCAL_EXPORT_TOKEN", None)
+if DESKTOP_LOCAL_EXPORT and (not LOCAL_EXPORT_TOKEN or not re.fullmatch(r"[0-9a-f]{64}", LOCAL_EXPORT_TOKEN) or LOCAL_EXPORT_TOKEN == SESSION_TOKEN):
+    raise RuntimeError("Invalid local export capability.")
+LOCAL_EXPORT_JOB = "local-export"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_ROOT = desktop_data_root(BASE_DIR, home=Path.home(), platform=sys.platform, environ=os.environ) if SESSION_TOKEN is not None else BASE_DIR
@@ -111,6 +116,10 @@ def reject_external_requests():
     if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
         return jsonify({"error": "Sessione non autorizzata."}), 403
 
+    if request.path in {"/api/local-export", "/api/local-export/cancel"}:
+        if DESKTOP_LOCAL_EXPORT and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
+            return None
+        return jsonify({"error": "Local export is restricted to the desktop parent."}), 403
     if DESKTOP_EXPORT_TEST and (
         (request.method == "GET" and request.path == f"/api/status/{DESKTOP_FIXTURE_JOB}")
         or (request.method in {"GET", "POST"} and request.path == f"/api/export/{DESKTOP_FIXTURE_JOB}")
@@ -3020,9 +3029,13 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
 
 
 def run_export(job_id, files, folder, fmt, ffmpeg):
+    canceled = False
     try:
         for relative, path in files.items():
             with exports_lock:
+                if exports[job_id].get("cancel_requested"):
+                    canceled = True
+                    break
                 exports[job_id]["current"] = path.name
             try:
                 target = (folder / relative).with_suffix("." + fmt)
@@ -3037,7 +3050,7 @@ def run_export(job_id, files, folder, fmt, ffmpeg):
     finally:
         with exports_lock:
             state = exports[job_id]
-            state["status"] = "done" if not state["errors"] else ("partial" if state["completed"] else "error")
+            state["status"] = "canceled" if canceled else ("done" if not state["errors"] else ("partial" if state["completed"] else "error"))
             state["current"] = ""
 
 
@@ -3081,6 +3094,73 @@ def api_export(job_id):
             return jsonify({"error": f"Impossibile creare la cartella: {exc}"}), 400
         exports[job_id] = dict(status="running", format=fmt, folder=str(folder), total=len(files), completed=0, errors=[], current="")
     threading.Thread(target=run_export, args=(job_id, files, folder, fmt, ffmpeg), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+def local_export_plan(payload):
+    if not isinstance(payload, dict) or payload.get("format") not in AUDIO_FORMATS:
+        raise ValueError("Invalid export format.")
+    raw_files, raw_destination = payload.get("files"), payload.get("destination")
+    if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= 500:
+        raise ValueError("Select 1–500 MP3 files.")
+    if not isinstance(raw_destination, str) or not Path(raw_destination).is_absolute():
+        raise ValueError("Select an absolute destination.")
+    destination = Path(raw_destination).resolve(strict=True)
+    if not destination.is_dir() or any(path_is_within(destination, root) for root in (BASE_DIR, DATA_ROOT)):
+        raise ValueError("Choose an existing folder outside application data.")
+    files, seen, names = {}, set(), set()
+    for raw in raw_files:
+        if not isinstance(raw, str) or not Path(raw).is_absolute():
+            raise ValueError("Invalid source path.")
+        source = Path(raw).resolve(strict=True)
+        if source.suffix.lower() != ".mp3" or not source.is_file():
+            raise ValueError("Select MP3 files only.")
+        if source in seen:
+            continue
+        seen.add(source)
+        name, number = source.stem, 2
+        while name.casefold() in names:
+            name = f"{source.stem} ({number})"
+            number += 1
+        names.add(name.casefold())
+        files[name + ".mp3"] = source
+    return files, destination, payload["format"]
+
+
+@app.post("/api/local-export")
+def api_local_export():
+    try:
+        files, destination, fmt = local_export_plan(request.get_json(silent=True))
+    except (ValueError, TypeError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return jsonify({"error": "FFmpeg not available."}), 503
+    with exports_lock:
+        if desktop_export_closing or exports.get(LOCAL_EXPORT_JOB, {}).get("status") == "running":
+            return jsonify({"error": "Export already running or closing."}), 409
+        folder = destination / f"Track to File {fmt.upper()} - {uuid.uuid4().hex[:12]}"
+        try:
+            folder.mkdir(exist_ok=False)
+        except OSError as exc:
+            return jsonify({"error": str(exc)}), 400
+        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, folder=str(folder), total=len(files), completed=0, errors=[], current="")
+        threading.Thread(target=run_export, args=(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/local-export")
+def api_local_export_status():
+    return api_export_status(LOCAL_EXPORT_JOB)
+
+
+@app.post("/api/local-export/cancel")
+def api_local_export_cancel():
+    with exports_lock:
+        state = exports.get(LOCAL_EXPORT_JOB, {})
+        if state.get("status") != "running":
+            return jsonify({"error": "No active export."}), 409
+        state["cancel_requested"] = True
     return jsonify({"ok": True})
 
 
@@ -3425,7 +3505,7 @@ if __name__ == "__main__":
             def parent_lifetime():
                 global desktop_export_closing
                 sys.stdin.buffer.read()
-                if DESKTOP_EXPORT_TEST:
+                if DESKTOP_EXPORT_TEST or DESKTOP_LOCAL_EXPORT:
                     # Reject new exports atomically, then let accepted work finish.
                     with exports_lock:
                         desktop_export_closing = True
@@ -3435,11 +3515,12 @@ if __name__ == "__main__":
                             if not any(state["status"] == "running" for state in exports.values()):
                                 break
                         time.sleep(0.02)
-                    try:
-                        verify_fixture(sys.modules[__name__], original_hashes, active_at_close)
-                    except Exception as exc:
-                        print(f"Export smoke failed: {exc}", file=sys.stderr, flush=True)
-                        os._exit(1)
+                    if DESKTOP_EXPORT_TEST:
+                        try:
+                            verify_fixture(sys.modules[__name__], original_hashes, active_at_close)
+                        except Exception as exc:
+                            print(f"Export smoke failed: {exc}", file=sys.stderr, flush=True)
+                            os._exit(1)
                 os._exit(0)
 
             threading.Thread(target=parent_lifetime, daemon=True).start()

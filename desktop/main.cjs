@@ -1,12 +1,12 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, Menu } = require('electron');
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-// Development-only, read-only spike. No provider runtime or production data.
+// Development-only desktop spike. No online provider runtime.
 const root = path.resolve(__dirname, '..');
 const smoke = process.argv.includes('--smoke');
 // The virtual Linux CI display has no dedicated GPU. Normal launches are unchanged.
@@ -16,7 +16,10 @@ let stopPromise, failed = false, smokeComplete = false, crashRequested = false;
 const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const exportSmoke = smoke && process.argv.includes('--smoke-export');
 if (exportSmoke && crashSmoke) throw Error('Incompatible smoke modes');
+const localExport = !smoke && process.argv.includes('--local-export');
 const token = randomBytes(32).toString('hex');
+const localToken = randomBytes(32).toString('hex');
+let localBusy = false, closeApproved = false;
 
 function stop() {
   if (stopPromise) return stopPromise;
@@ -26,7 +29,7 @@ function stop() {
       await new Promise((resolve, reject) => {
         let killDeadline;
         const onExit = () => { clearTimeout(timer); clearTimeout(killDeadline); resolve(); };
-        const timer = exportSmoke ? undefined : setTimeout(() => {
+        const timer = (exportSmoke || localExport) ? undefined : setTimeout(() => {
           // Only safe for this read-only worker. Never delete state while it is alive.
           try { worker.kill('SIGKILL'); } catch (error) {
             worker.removeListener('exit', onExit);
@@ -42,7 +45,7 @@ function stop() {
         worker.stdin.end();
       });
     }
-    if (exportSmoke && worker?.exitCode !== 0) throw Error('Export test failed; temporary state retained');
+    if ((exportSmoke || localExport) && worker?.exitCode !== 0) throw Error('Export test failed; temporary state retained');
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   })();
   return stopPromise;
@@ -63,7 +66,8 @@ async function fail(error) {
 function start() {
   scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
-    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : '1', TTF_DATA_ROOT: scratch };
+    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : '1', TTF_DATA_ROOT: scratch,
+    TTF_LOCAL_EXPORT_TOKEN: localExport ? localToken : '' };
   delete env.TTF_LEGACY_ROOT;
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = process.env.TTF_PYTHON;
@@ -91,10 +95,76 @@ function start() {
   });
 }
 
+// Native menu only: no arbitrary path capability is exposed to the renderer.
+function installLocalMenu(origin) {
+  const request = async (suffix = '', payload) => {
+    const response = await fetch(origin + '/api/local-export' + suffix, {
+      method: payload === undefined ? 'GET' : 'POST', redirect: 'error',
+      headers: { 'X-Track-To-File-Session': token, 'X-Track-To-File-Local-Export': localToken,
+        'Content-Type': 'application/json' },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+    });
+    const data = await response.json();
+    if (!response.ok) throw Error(data.error || 'Export request failed');
+    return data;
+  };
+  const convert = async format => {
+    if (localBusy || stopping) return;
+    localBusy = true;
+    try {
+      const files = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
+      if (files.canceled || stopping) return;
+      const destination = await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+      if (destination.canceled || stopping) return;
+      const confirmation = await dialog.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Convert'], defaultId: 0, cancelId: 0,
+        message: `Convert ${files.filePaths.length} authorized MP3 file(s) to ${format.toUpperCase()}?`,
+        detail: 'Only use audio you own or have permission to convert. Originals remain unchanged. Output: ' + destination.filePaths[0] });
+      if (confirmation.response !== 1 || stopping) return;
+      await request('', { files: files.filePaths, destination: destination.filePaths[0], format });
+      let state;
+      do {
+        state = await request();
+        if (stopping || win.isDestroyed()) return;
+        win.setProgressBar(state.completed / state.total);
+        win.setTitle(`Track to File — ${state.completed}/${state.total} ${format.toUpperCase()}`);
+        if (state.status === 'running') await new Promise(resolve => setTimeout(resolve, 250));
+      } while (state.status === 'running');
+      await dialog.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
+        message: `Export ${state.status}: ${state.completed}/${state.total}`, detail: [state.folder, ...state.errors].join('\n') });
+    } catch (error) {
+      if (!stopping && !win.isDestroyed()) dialog.showErrorBox('Local export', error.message);
+    } finally {
+      localBusy = false;
+      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — offline prototype'); }
+    }
+  };
+  const formats = ['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    { label: 'File', submenu: [
+      { label: 'Convert local MP3s…', submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
+      { label: 'Cancel export after current file', click: async () => {
+        try { await request('/cancel', {}); } catch (error) { if (!stopping) dialog.showErrorBox('Local export', error.message); }
+      } },
+      { role: 'quit' },
+    ] },
+  ]));
+  win.on('close', event => {
+    if (!stopping && !confirmClose()) event.preventDefault();
+  });
+}
+
+function confirmClose() {
+  if (!localExport || !localBusy || closeApproved || !win || win.isDestroyed()) return true;
+  closeApproved = dialog.showMessageBoxSync(win, { type: 'question', buttons: ['Keep open', 'Finish and close'], cancelId: 0, defaultId: 0,
+    message: 'Finish any accepted export before closing?' }) === 1;
+  return closeApproved;
+}
+
 app.on('before-quit', event => {
   if (quitAllowed) return;
   event.preventDefault();
-  if (stopping) return;
+  if (stopping || !confirmClose()) return;
   stop().then(() => {
     if (smoke) {
       if (!smokeComplete || worker.exitCode !== 0 || fs.existsSync(scratch))
@@ -122,7 +192,7 @@ app.whenReady().then(async () => {
   isolated.webRequest.onBeforeSendHeaders((details, callback) => {
     if (!trusted(details.url)) return callback({ cancel: true });
     const headers = Object.fromEntries(Object.entries(details.requestHeaders)
-      .filter(([name]) => name.toLowerCase() !== 'x-track-to-file-session'));
+      .filter(([name]) => !['x-track-to-file-session', 'x-track-to-file-local-export'].includes(name.toLowerCase())));
     headers['X-Track-To-File-Session'] = token;
     callback({ requestHeaders: headers });
   });
@@ -155,6 +225,7 @@ app.whenReady().then(async () => {
   await win.loadURL(origin + '/');
   await firstPaint;
   win.show();
+  if (localExport) installLocalMenu(origin);
   if (smoke) {
     const unauthenticated = await fetch(origin + '/api/system');
     if (unauthenticated.status !== 403) throw Error('Unauthenticated request was accepted');

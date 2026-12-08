@@ -47,6 +47,11 @@ def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
     return isinstance(supplied, str) and bool(re.fullmatch(r"[0-9a-f]{64}", supplied)) and hmac.compare_digest(expected, supplied)
 
 
+# Read-only desktop spike: never enable acquisition or mutation.
+DESKTOP_SPIKE = os.environ.pop("TTF_DESKTOP_SPIKE", None)
+if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE != "1" or SESSION_TOKEN is None):
+    raise RuntimeError("Invalid desktop spike configuration.")
+
 BASE_DIR = Path(__file__).resolve().parent
 DATA_ROOT = desktop_data_root(BASE_DIR, home=Path.home(), platform=sys.platform, environ=os.environ) if SESSION_TOKEN is not None else BASE_DIR
 DOWNLOAD_ROOT = DATA_ROOT / "downloads"
@@ -102,6 +107,12 @@ def reject_external_requests():
         return jsonify({"error": "Richiesta non consentita: l'app è solo locale."}), 403
     if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
         return jsonify({"error": "Sessione non autorizzata."}), 403
+
+    if DESKTOP_SPIKE and not (
+        request.method in {"GET", "HEAD"}
+        and (request.path in {"/", "/api/system", "/api/library"} or request.path.startswith("/static/"))
+    ):
+        return jsonify({"error": "Desktop prototype: read-only / prototipo in sola lettura."}), 403
 
 jobs: dict[str, dict[str, Any]] = {}
 jobs_lock = threading.Lock()
@@ -2720,6 +2731,8 @@ def api_system():
         app_version = APP_VERSION
 
     try:
+        if DESKTOP_SPIKE:
+            raise ImportError("Provider runtime disabled in desktop spike")
         from spotdl.utils.deno import get_deno_path, is_deno_installed
 
         deno_path = get_deno_path()
@@ -3392,6 +3405,14 @@ if __name__ == "__main__":
         server = create_server(app, host=HOST, port=0, threads=8)
         PORT = int(server.effective_port)
         print(f"TTF_DESKTOP_PORT={PORT}", flush=True)
+        if DESKTOP_SPIKE:
+            # Parent owns stdin. EOF also handles a crashed desktop parent.
+            # Safe only in read-only mode: no jobs or export subprocesses exist.
+            def parent_lifetime():
+                sys.stdin.buffer.read()
+                os._exit(0)
+
+            threading.Thread(target=parent_lifetime, daemon=True).start()
         server.run()
     else:
         threading.Thread(target=open_browser_when_ready, daemon=True).start()

@@ -1,0 +1,111 @@
+'use strict';
+const { app, BrowserWindow, session } = require('electron');
+const { spawn } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+// Development-only, read-only spike. No provider runtime or production data.
+const root = path.resolve(__dirname, '..');
+const smoke = process.argv.includes('--smoke');
+let worker, scratch, win, stopping = false;
+const token = randomBytes(32).toString('hex');
+
+async function stop() {
+  if (stopping) return;
+  stopping = true;
+  if (worker && worker.exitCode === null && worker.signalCode === null && worker.pid) {
+    await new Promise(resolve => {
+      const timer = setTimeout(() => worker.kill(), 3000);
+      worker.once('exit', () => { clearTimeout(timer); resolve(); });
+      worker.stdin.end();
+    });
+  }
+  if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
+}
+
+function start() {
+  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
+  const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
+    TTF_DESKTOP_SPIKE: '1', TTF_DATA_ROOT: scratch };
+  delete env.TTF_LEGACY_ROOT;
+  // Developer selects an absolute interpreter path; never from renderer input.
+  const python = process.env.TTF_PYTHON;
+  if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
+  worker = spawn(python, ['-u', path.join(root, 'app.py')], {
+    cwd: root, env, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true,
+  });
+  worker.stdin.on('error', () => {});
+  return new Promise((resolve, reject) => {
+    let buffer = '';
+    const timer = setTimeout(() => reject(Error('Worker readiness timed out')), 15000);
+    worker.once('error', err => { clearTimeout(timer); reject(err); });
+    worker.once('exit', () => { clearTimeout(timer); reject(Error('Worker exited')); if (win && !stopping) app.exit(1); });
+    worker.stdout.on('data', chunk => {
+      buffer += chunk.toString();
+      if (buffer.length > 1024) { clearTimeout(timer); reject(Error('Invalid readiness signal')); return; }
+      if (!buffer.includes('\n')) return;
+      const match = /^TTF_DESKTOP_PORT=([0-9]{1,5})\r?\n$/.exec(buffer);
+      clearTimeout(timer);
+      worker.stdout.removeAllListeners('data');
+      worker.stdout.resume();
+      if (!match || +match[1] < 1 || +match[1] > 65535) reject(Error('Invalid readiness signal'));
+      else resolve(`http://127.0.0.1:${+match[1]}`);
+    });
+  });
+}
+
+app.on('before-quit', event => {
+  if (!stopping) { event.preventDefault(); stop().then(() => app.quit(), () => app.exit(1)); }
+});
+app.on('window-all-closed', () => app.quit());
+app.whenReady().then(async () => {
+  const origin = await start();
+  const trusted = url => { try { const parsed = new URL(url); return parsed.protocol === 'http:' && parsed.origin === origin; } catch { return false; } };
+  const isolated = session.fromPartition('ttf-spike');
+  isolated.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+  isolated.setPermissionCheckHandler(() => false);
+  isolated.on('will-download', event => event.preventDefault());
+  let blockedRequests = 0;
+  isolated.webRequest.onBeforeRequest((details, callback) => {
+    const cancel = !trusted(details.url);
+    if (cancel) blockedRequests++;
+    callback({ cancel });
+  });
+  isolated.webRequest.onBeforeSendHeaders((details, callback) => {
+    if (!trusted(details.url)) return callback({ cancel: true });
+    const headers = Object.fromEntries(Object.entries(details.requestHeaders)
+      .filter(([name]) => name.toLowerCase() !== 'x-track-to-file-session'));
+    headers['X-Track-To-File-Session'] = token;
+    callback({ requestHeaders: headers });
+  });
+  win = new BrowserWindow({ width: 1120, height: 800, minWidth: 720, minHeight: 520,
+    title: 'Track to File — offline prototype', show: false,
+    webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
+      nodeIntegration: false, webviewTag: false, devTools: false } });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', event => event.preventDefault());
+  win.webContents.on('will-redirect', event => event.preventDefault());
+  win.webContents.on('will-attach-webview', event => event.preventDefault());
+  win.on('page-title-updated', event => event.preventDefault());
+  await win.loadURL(origin + '/');
+  win.show();
+  if (smoke) {
+    const unauthenticated = await fetch(origin + '/api/system');
+    if (unauthenticated.status !== 403) throw Error('Unauthenticated request was accepted');
+    const before = blockedRequests;
+    const result = await win.webContents.executeJavaScript(`(async () => ({
+      ui: !!document.querySelector('#spotifyUrl') && !!document.querySelector('#startBtn'),
+      node: typeof require, system: (await fetch('/api/system')).status,
+      blocked: (await fetch('/api/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).status,
+      external: await fetch('http://127.0.0.1:' + (location.port === '49152' ? '49153' : '49152') + '/').then(() => false, () => true)
+    }))()`);
+    if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
+      throw Error('Desktop smoke assertion failed');
+    await stop();
+    if (worker.exitCode !== 0) throw Error('Worker did not exit cleanly');
+    console.log('PASS: real Electron window, authenticated UI, offline gate, sandboxed renderer, worker EOF');
+    win.close();
+  }
+}).catch(async err => { console.error(err.message); await stop(); app.exit(1); });

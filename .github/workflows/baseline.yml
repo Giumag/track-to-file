@@ -45,6 +45,20 @@ jobs:
           for test in tests/test_*.py tests/browser_smoke_v36.py tests/http_smoke_m1.py; do
             python "$test"
           done
+      - name: Real Electron read-only desktop smoke (Linux x64)
+        run: |
+          set -euo pipefail
+          asset=electron-v45.6.1-linux-x64.zip
+          base=https://github.com/electron/electron/releases/download/v45.6.1
+          mkdir -p "$RUNNER_TEMP/ttf-electron"
+          cd "$RUNNER_TEMP/ttf-electron"
+          curl --fail --location --retry 2 -O "$base/$asset"
+          curl --fail --location --retry 2 -O "$base/SHASUMS256.txt"
+          grep -F "  $asset" SHASUMS256.txt | sha256sum -c -
+          unzip -q "$asset"
+          cd "$GITHUB_WORKSPACE"
+          export TTF_PYTHON="$(command -v python)"
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke
   native-instance-lock:
     strategy:
       fail-fast: false

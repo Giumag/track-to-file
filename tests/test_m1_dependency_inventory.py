@@ -37,7 +37,10 @@ def main():
             pass
         else:
             raise AssertionError("Invalid candidate accepted")
-    print("PASS: candidate dependency report validation, wheel provenance, hash and baseline pin")
+    alternate = fixture()
+    alternate["install"][-1]["metadata"]["version"] = "4.6.0"
+    assert inventory(alternate, "4.6.0")[1][-2]["version"] == "4.6.0"
+    print("PASS: candidate dependency report validation, wheel provenance, hash and explicit candidate pin")
 
 
 if __name__ == "__main__":

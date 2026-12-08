@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 ROOTS = {"flask", "waitress", "mutagen", "spotdl"}
 
 
-def inventory(report: dict) -> tuple[str, list[dict]]:
+def inventory(report: dict, expected_spotdl: str = "4.5.2") -> tuple[str, list[dict]]:
     if report.get("version") != "1" or not isinstance(report.get("install"), list):
         raise ValueError("Unsupported pip installation report")
     packages = {}
@@ -34,8 +34,8 @@ def inventory(report: dict) -> tuple[str, list[dict]]:
                           "license": meta.get("license"),
                           "license_classifiers": [x for x in meta.get("classifier", []) if x.startswith("License ::")],
                           "requires_dist": meta.get("requires_dist", [])}
-    if not ROOTS <= {name for name, pkg in packages.items() if pkg["requested"]} or packages["spotdl"]["version"] != "4.5.2":
-        raise ValueError("Missing baseline roots or changed spotDL pin")
+    if not ROOTS <= {name for name, pkg in packages.items() if pkg["requested"]} or packages["spotdl"]["version"] != expected_spotdl:
+        raise ValueError("Missing production roots or unexpected spotDL pin")
     ordered = [packages[name] for name in sorted(packages)]
     lock = "".join(f'{pkg["name"]}=={pkg["version"]} --hash=sha256:{pkg["sha256"]}\n' for pkg in ordered)
     return lock, ordered
@@ -44,7 +44,8 @@ def inventory(report: dict) -> tuple[str, list[dict]]:
 def main() -> None:
     report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
     out = Path(sys.argv[2])
-    lock, packages = inventory(report)
+    expected_spotdl = sys.argv[3] if len(sys.argv) > 3 else "4.5.2"
+    lock, packages = inventory(report, expected_spotdl)
     out.mkdir(parents=True, exist_ok=True)
     (out / "candidate-requirements.txt").write_text(lock, encoding="utf-8")
     (out / "inventory.json").write_text(json.dumps({"environment": report.get("environment"), "pip_version": report.get("pip_version"), "packages": packages}, indent=2) + "\n", encoding="utf-8")

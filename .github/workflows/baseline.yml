@@ -63,11 +63,16 @@ jobs:
         run: python tests/test_m1_instance_lock.py
   linux-wheel-candidate:
     if: github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'm1/dependency-')
+    strategy:
+      fail-fast: false
+      matrix:
+        spotdl: ['4.5.2', '4.6.0']
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
       PIP_DISABLE_PIP_VERSION_CHECK: '1'
       PIP_NO_INPUT: '1'
+      SPOTDL_CANDIDATE: ${{ matrix.spotdl }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -81,8 +86,10 @@ jobs:
         run: |
           mkdir -p audit-output
           python -m pip --version
-          python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r requirements.txt
-          python tools/dependency_inventory.py audit-output/pip-report.json audit-output
+          grep -Fx 'spotdl==4.5.2' requirements.txt
+          sed "s/^spotdl==4\.5\.2$/spotdl==$SPOTDL_CANDIDATE/" requirements.txt > audit-output/input-requirements.txt
+          python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r audit-output/input-requirements.txt
+          python tools/dependency_inventory.py audit-output/pip-report.json audit-output "$SPOTDL_CANDIDATE"
       - name: Verify selected artifact hashes without installing packages
         run: |
           python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d "$RUNNER_TEMP/ttf-wheels"
@@ -98,7 +105,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: dependency-inventory-linux-python313
+          name: dependency-inventory-linux-python313-spotdl-${{ matrix.spotdl }}
           path: audit-output/
           if-no-files-found: warn
           retention-days: 7

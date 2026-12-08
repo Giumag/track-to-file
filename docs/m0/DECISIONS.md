@@ -23,3 +23,7 @@ GitHub Releases, stable vs opt-in preview. Signed metadata and assets, embedded 
 Working name candidate `Riveltone`, not cleared. Name search and trademark/app-store clearance not complete. GPL-3.0-or-later proposed because Mutagen is GPL-2.0-or-later and used in-process; full closure and FFmpeg build flags must be audited. Await rights confirmation and choice of GitHub owner. No final brand, LICENSE, or public repository created.
 
 Sources: https://www.electronjs.org/docs/latest/tutorial/security/ ; https://v2.tauri.app/plugin/updater/ ; https://v2.tauri.app/distribute/ ; https://www.pyinstaller.org/en/stable/ ; https://developer.apple.com/programs/ ; https://www.ffmpeg.org/legal.html ; https://docs.github.com/en/actions/reference/runners/github-hosted-runners . Checked 2026-12-08.
+
+## ADR-004: Confirmed project identity and licensing (2026-12-08)
+
+Owner approved `Giumag/track-to-file`, Track to File, GPL-3.0-or-later, and confirmed rights to publish the original sources. Supersedes ADR-003's provisional name and approval gate. Trademark clearance and full third-party redistribution audit are still pending. The legacy baseline tag remains unchanged.

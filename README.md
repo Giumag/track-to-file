@@ -1,18 +1,21 @@
 # Track to File
 
-An open-source desktop audio utility for Windows, macOS and Linux, designed for local processing of audio you own or are authorized to use.
+Local desktop audio utility for Windows, macOS and Linux, for audio you own or are authorized to use. Desktop packaging is not implemented yet. Do not treat this development snapshot as a stable release.
 
-**Development status:** M0 — baseline audit and source import pending. This repository does not yet contain the application or installers. No release is available.
+## Status
 
-The project aims to preserve verified functionality from the v3.7 reference while improving packaging, safety, accessibility and reproducibility. It does not provide DRM or access-control circumvention. External services are subject to their own terms and availability.
+- Original v3.7 baseline: tag `baseline-v3.7`, commit `1efce20e119e437a7df68ea214accd7b38a772b6`.
+- Development milestones: [roadmap](docs/m0/ROADMAP.md), [parity matrix](docs/m0/PARITY_MATRIX.md), [audit](docs/m0/AUDIT.md).
+- Original manual: [v3.7 README (Italian)](docs/legacy/README-v3.7.md). Historical docs are retained for audit, not current installation instructions.
+- No supported installer, network-provider guarantee, or stable release is available.
+- All processing must remain local. External sources must be authorized and respect access controls and applicable terms. No DRM circumvention.
 
-## Project policy
+## Development and verification
 
-- Local processing; no cloud backend or required paid service.
-- Intended project license: GPL-3.0-or-later, subject to third-party license obligations.
-- Stable releases require reproducible tests, installed-package checks and a safe update mechanism.
-- No claims of universal audio availability or lossless acquisition from lossy sources.
+Python 3.13 is the current test target. Offline script tests use temporary fixtures, synthetic audio, and mocks. See `docs/m1/VERIFICATION.md` for exact commands and limitations. The dependency closure and redistribution notices must be completed before packaging.
 
-## Next steps
+The original manifest is for the immutable baseline, not the evolving main branch. Verify it by exporting the baseline tag into a temporary directory.
 
-Import the original Git baseline with its history and integrity manifest, establish offline CI, audit dependencies, and harden the local application boundary before desktop packaging.
+## License
+
+Project code is licensed under GPL-3.0-or-later (SPDX: `GPL-3.0-or-later`). See [LICENSE](LICENSE). Third-party software retains its own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributions must be authorized for publication under the project license.

@@ -16,3 +16,7 @@ Inventory: app.py (Flask/Waitress API, local index, job orchestration); track_ma
 - P2: hard-coded Italian UI; inspect all dynamic strings, accessible focus and native interactions; visual QA not yet complete. Potential frontend rendering and remote thumbnail issues require CSP/escaping tests.
 
 Source inspection is targeted, not exhaustive line-by-line manual review or penetration test. Historical reports are retained as history, not fresh verification. Original source may contain additional risks.
+
+## Follow-up (2026-12-08)
+
+Owner confirmed publication rights and GPL-3.0-or-later. The initial public README commit exists; source import is still blocked by unavailable Git transport in the execution environment. Preserve the baseline history and tag via the verified Git bundle. No third-party binaries or personal data are included. Historical risks above are retained as audit evidence.

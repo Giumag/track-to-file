@@ -143,30 +143,7 @@ jobs:
           Invoke-WebRequest "$base/$asset" -OutFile $archive
           $manifest = Join-Path $runtime 'SHASUMS256.txt'
           Invoke-WebRequest "$base/SHASUMS256.txt" -OutFile $manifest
-          $pattern = '^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($asset) + '
-          Expand-Archive -LiteralPath $archive -DestinationPath $runtime
-          $env:TTF_PYTHON = (Get-Command python).Source
-          $env:TTF_SMOKE_SCREENSHOT = Join-Path $env:RUNNER_TEMP 'ttf-electron-windows.png'
-          $stdout = Join-Path $env:RUNNER_TEMP 'ttf-windows-smoke.log'
-          $stderr = Join-Path $env:RUNNER_TEMP 'ttf-windows-stderr.log'
-          $process = Start-Process -FilePath (Join-Path $runtime 'electron.exe') -ArgumentList @('desktop/main.cjs', '--smoke') -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
-          Get-Content $stdout
-          Get-Content $stderr
-          if ($process.ExitCode -ne 0) { throw "Electron smoke exited $($process.ExitCode)" }
-          if (-not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS: real Electron window, worker EOF and temporary cleanup on window close' -Quiet)) { throw 'Missing shutdown assertion' }
-          if (-not (Test-Path -LiteralPath $env:TTF_SMOKE_SCREENSHOT)) { throw 'Missing screenshot' }
-          if ((Get-Item -LiteralPath $env:TTF_SMOKE_SCREENSHOT).Length -le 0) { throw 'Empty screenshot' }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
-        if: always()
-        with:
-          name: desktop-smoke-windows-x64
-          path: |
-            ${{ runner.temp }}/ttf-electron-windows.png
-            ${{ runner.temp }}/ttf-windows-smoke.log
-            ${{ runner.temp }}/ttf-windows-stderr.log
-          if-no-files-found: warn
-          retention-days: 7
-
+          $pattern = '^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($asset) + '$'
           $entries = @(Get-Content -LiteralPath $manifest -Encoding utf8 | ForEach-Object { if ($_ -cmatch $pattern) { $Matches[1] } })
           if ($entries.Count -ne 1) { throw "Expected one checksum entry; found $($entries.Count)" }
           $actual = (Get-FileHash $archive -Algorithm SHA256).Hash

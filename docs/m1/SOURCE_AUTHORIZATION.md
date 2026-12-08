@@ -1,0 +1,9 @@
+# M1 source authorization gate
+
+The authenticated desktop worker defaults to deny for new remote previews and acquisition jobs. Both routes validate syntax locally, then reject before URL resolution, provider calls, destination preparation or job creation. Caller-supplied consent flags, a Spotify URL and a session capability do not establish service authorization or copyright permission. Existing local library, local export and state operations remain available, subject to their ordinary controls.
+
+This is containment, not an approved source adapter or a complete provider sandbox. The historical unauthenticated browser launcher is retained for baseline regression and is not a secure/distributable product. No remote acquisition is enabled in the desktop mode. Future source adapters must document service/API authorization, content rights, access controls and permitted acquisition for each source, reject unapproved candidates and redirects, and use synthetic or explicitly authorized fixtures. A user consent checkbox alone is insufficient; no fallback to unofficial endpoints or circumvention. Source and artifact review remains a release gate.
+
+SpotAPI 1.2.8 includes GNU GPL v3 text in the exact audited wheel; its upstream [legal notice](https://github.com/Aran404/SpotAPI/blob/2e7c51ccd12ef9b19e214d8a8fa3a4b139355f0b/LEGAL_NOTICE.md) disclaims Spotify authorization and describes educational use. A software license does not establish service authorization. The current candidate is not approved for remote acquisition or distribution.
+
+The new gate is checked by real HTTP and Flask integration tests, including direct and short links, bogus consent flags and no calls to the preview/resolution/destination/provider functions. It does not replace the desktop parent boundary test or verified runtime packaging. No provider or matching algorithm changes.

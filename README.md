@@ -8,6 +8,7 @@ Local desktop audio utility for Windows, macOS and Linux, for audio you own or a
 - Development milestones: [roadmap](docs/m0/ROADMAP.md), [parity matrix](docs/m0/PARITY_MATRIX.md), [audit](docs/m0/AUDIT.md).
 - Original manual: [v3.7 README (Italian)](docs/legacy/README-v3.7.md). Historical docs are retained for audit, not current installation instructions.
 - No supported installer, network-provider guarantee, or stable release is available.
+- Desktop-mode remote preview/acquisition is disabled until an authorized source adapter is approved; the legacy browser launcher is not a secure desktop product. See [M1 source authorization](docs/m1/SOURCE_AUTHORIZATION.md).
 - All processing must remain local. External sources must be authorized and respect access controls and applicable terms. No DRM circumvention.
 
 ## Development and verification

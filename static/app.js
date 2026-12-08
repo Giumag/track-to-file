@@ -807,13 +807,18 @@ browseDestinationBtn.addEventListener('click', async () => {
   const oldLabel = browseDestinationBtn.textContent;
   browseDestinationBtn.textContent = 'Apro selettore…';
   try {
-    const res = await fetch('/api/pick-folder', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({initial: destinationPath.value.trim() || defaultDestination})
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Selettore cartella non disponibile.');
+    let data;
+    if (window.trackToFileDesktop) {
+      data = await window.trackToFileDesktop.pickDirectory();
+    } else {
+      const res = await fetch('/api/pick-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({initial: destinationPath.value.trim() || defaultDestination})
+      });
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Selettore cartella non disponibile.');
+    }
     if (!data.canceled && data.path) {
       destinationPath.value = data.path;
       updateDestinationStatus();

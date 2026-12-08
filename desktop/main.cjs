@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, session } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session } = require('electron');
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
@@ -82,9 +82,25 @@ app.whenReady().then(async () => {
     headers['X-Track-To-File-Session'] = token;
     callback({ requestHeaders: headers });
   });
+  // One capability, no renderer-supplied path or dialog options.
+  let pickerOpen = false;
+  let smokePicks = 0;
+  ipcMain.handle('ttf:pick-directory', async (event, ...args) => {
+    if (args.length || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== origin + '/')
+      throw Error('Untrusted folder picker request');
+    if (pickerOpen || stopping) return { canceled: true };
+    pickerOpen = true;
+    try {
+      const result = smoke
+        ? (++smokePicks === 1 ? { canceled: false, filePaths: [scratch] } : { canceled: true, filePaths: [] })
+        : await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+      return result.canceled ? { canceled: true } : { canceled: false, path: result.filePaths[0] };
+    } finally { pickerOpen = false; }
+  });
   win = new BrowserWindow({ width: 1120, height: 800, minWidth: 720, minHeight: 520,
     title: 'Track to File — offline prototype', show: false,
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
+      preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, webviewTag: false, devTools: false } });
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', event => event.preventDefault());
@@ -123,6 +139,32 @@ app.whenReady().then(async () => {
       fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, image.toPNG());
       console.log('PASS: non-empty Electron screenshot');
     }
+    // Exercise the real sandboxed preload, IPC handler and existing UI button.
+    // Only the OS dialog result is stubbed; no filesystem mutation is permitted.
+    const picker = await win.webContents.executeJavaScript(`(async () => {
+      const input = document.getElementById('destinationPath');
+      const button = document.getElementById('browseDestinationBtn');
+      document.getElementById('spotifyUrl').value = 'https://open.spotify.com/track/FIXTURE123';
+      document.getElementById('startBtn').click();
+      const until = async predicate => {
+        for (let i = 0; i < 100; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error('Picker UI timed out');
+      };
+      await until(() => !document.getElementById('downloadModal').classList.contains('hidden'));
+      button.click();
+      await until(() => !button.disabled);
+      const selected = input.value;
+      input.value = 'cancel-preserves-this';
+      button.click();
+      await until(() => !button.disabled);
+      return { selected, preserved: input.value === 'cancel-preserves-this', api: Object.keys(window.trackToFileDesktop) };
+    })()`);
+    if (picker.selected !== scratch || !picker.preserved || picker.api.join(',') !== 'pickDirectory' || smokePicks !== 2)
+      throw Error('Folder picker IPC/UI smoke failed');
+    console.log('PASS: native picker bridge and UI selection/cancel (OS dialog result stubbed)');
     await stop();
     if (worker.exitCode !== 0) throw Error('Worker did not exit cleanly');
     console.log('PASS: real Electron window, authenticated UI, offline gate, sandboxed renderer, worker EOF');

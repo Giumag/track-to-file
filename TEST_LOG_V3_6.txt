@@ -1,0 +1,38 @@
+=== v3.6 final verification — 2026-11-22 ===
+$ python -m py_compile app.py bootstrap.py track_matcher.py tests/test_v35_helpers.py tests/test_v35_matching.py tests/test_v35_frontend_static.py tests/test_v36_regressions.py tests/browser_smoke_v36.py
+
+PASS
+$ python tests/test_v35_helpers.py
+PASS: v3.5 helper/index/layout/naming/picker/manifest/resolver tests
+PASS
+$ python tests/test_v35_matching.py
+PASS: v3.5 strict title/artist/version/duration matching tests
+PASS
+$ python tests/test_v35_frontend_static.py
+PASS: frontend static checks (57 unique IDs, 56 JS DOM refs, 6 layouts)
+PASS
+$ python tests/test_v36_regressions.py
+PASS: v3.6 backend manifest→status before audio, playlist duplicates/gaps, track state reconciliation, safe deletion, concurrent index writes
+PASS
+$ python -m pytest -q tests
+.                                                                        [100%]
+1 passed in 0.14s
+PASS
+$ node --check static/app.js
+
+PASS
+$ bash -n START.command REPAIR.command
+
+PASS
+$ python tests/browser_smoke_v36.py
+PASS: frontend reinitialization restores an existing job without /api/start
+PASS: browser Chromium reale (HTML+CSS+JS, API simulate): apertura modale, avvio, lista Spotify immediata, stati, filtri, polling, progresso, sessionStorage, zero errori JS
+PASS
+PASS: byte-identical requirements.txt
+PASS: byte-identical bootstrap.py
+PASS: byte-identical START.bat
+PASS: byte-identical REPAIR.bat
+PASS: byte-identical START.command
+PASS: byte-identical REPAIR.command
+PASS: byte-identical track_matcher.py
+PASS: no user MP3 or download_index.json in package

@@ -1,0 +1,1055 @@
+const $ = (id) => document.getElementById(id);
+
+const urlInput = $('spotifyUrl');
+const pasteBtn = $('pasteBtn');
+const clearUrlBtn = $('clearUrlBtn');
+const startBtn = $('startBtn');
+const errorBox = $('errorBox');
+const previewCard = $('previewCard');
+const previewImage = $('previewImage');
+const previewTitle = $('previewTitle');
+const previewType = $('previewType');
+const bitrate = $('bitrate');
+const playlistNumbering = $('playlistNumbering');
+const refreshMetadata = $('refreshMetadata');
+const jobPanel = $('jobPanel');
+const statusTitle = $('statusTitle');
+const statusSubtitle = $('statusSubtitle');
+const spinner = $('spinner');
+const mp3Count = $('mp3Count');
+const spotifyCount = $('spotifyCount');
+const elapsed = $('elapsed');
+const folderNameEl = $('folderName');
+const filesBody = $('filesBody');
+const logsEl = $('logs');
+const runningActions = $('runningActions');
+const doneActions = $('doneActions');
+const zipNote = $('zipNote');
+const zipBtn = $('zipBtn');
+const openFolderBtn = $('openFolderBtn');
+const retryMissingBtn = $('retryMissingBtn');
+const cancelBtn = $('cancelBtn');
+const newDownloadBtn = $('newDownloadBtn');
+const clearBtn = $('clearBtn');
+const progressBar = $('progressBar');
+const progressTrack = $('progressTrack');
+const libraryGrid = $('libraryGrid');
+const refreshLibraryBtn = $('refreshLibraryBtn');
+const openDownloadsTop = $('openDownloadsTop');
+const systemStatus = $('systemStatus');
+const toast = $('toast');
+const metadataHint = $('metadataHint');
+const footerText = $('footerText');
+
+const downloadModal = $('downloadModal');
+const downloadModalClose = $('downloadModalClose');
+const destinationPath = $('destinationPath');
+const browseDestinationBtn = $('browseDestinationBtn');
+const resetDestinationBtn = $('resetDestinationBtn');
+const destinationStatus = $('destinationStatus');
+const layoutGrid = $('layoutGrid');
+const layoutTree = $('layoutTree');
+const layoutPreviewBadge = $('layoutPreviewBadge');
+const layoutWarning = $('layoutWarning');
+const modalError = $('modalError');
+const cancelModalBtn = $('cancelModalBtn');
+const confirmDownloadBtn = $('confirmDownloadBtn');
+const filenameRuleText = $('filenameRuleText');
+const trackSummary = $('trackSummary');
+const trackFilters = $('trackFilters');
+const exportToggle = $('exportToggle');
+const exportPanel = $('exportPanel');
+const exportFormat = $('exportFormat');
+const exportTrack = $('exportTrack');
+const exportHint = $('exportHint');
+const exportStart = $('exportStart');
+const exportOpen = $('exportOpen');
+const exportStatus = $('exportStatus');
+const exportProgress = $('exportProgress');
+const exportErrors = $('exportErrors');
+let exportTimer = null;
+let exportPanelJob = null;
+let exportRequest = false;
+
+
+let activeJob = null;
+let activeDownloadConfig = null;
+let activeLayout = 'content';
+let pollTimer = null;
+let previewTimer = null;
+let previewController = null;
+let completionNotified = false;
+let currentPreview = null;
+let currentPreviewUrl = '';
+let defaultDestination = '';
+let activeTrackFilter = 'all';
+let lastTrackFingerprint = '';
+let statusPollInFlight = false;
+let lastJobData = null;
+const activeJobStorageKey = 'spotifyMp3.activeJob.v36';
+
+const preferenceKeys = {
+  destination: 'spotifyMp3.lastDestination.v341',
+  layout: 'spotifyMp3.lastLayout.v341'
+};
+
+const typeLabels = {
+  track: 'Brano',
+  album: 'Album · EP · Compilation',
+  playlist: 'Playlist',
+  artist: 'Artista',
+  music: 'Spotify'
+};
+
+const layoutLabels = {
+  content: 'Cartella contenuto',
+  flat: 'File direttamente',
+  album: 'Album',
+  artist: 'Artista',
+  artist_album: 'Artista / Album',
+  content_artist_album: 'Contenuto / Artista / Album'
+};
+
+const dedicatedLayouts = new Set(['content', 'content_artist_album']);
+
+function showError(message) {
+  errorBox.textContent = message;
+  errorBox.classList.remove('hidden');
+}
+
+function hideError() {
+  errorBox.classList.add('hidden');
+  errorBox.textContent = '';
+}
+
+function showModalError(message) {
+  modalError.textContent = message;
+  modalError.classList.remove('hidden');
+}
+
+function hideModalError() {
+  modalError.classList.add('hidden');
+  modalError.textContent = '';
+}
+
+function showToast(message) {
+  toast.textContent = message;
+  toast.classList.remove('hidden');
+  window.clearTimeout(showToast.timer);
+  showToast.timer = window.setTimeout(() => toast.classList.add('hidden'), 3200);
+}
+
+function normalizedPathText(value) {
+  return String(value || '').trim().replace(/[\\/]+$/, '').toLowerCase();
+}
+
+function updateDestinationStatus(message = '') {
+  if (!destinationStatus) return;
+  if (message) {
+    destinationStatus.textContent = message;
+    return;
+  }
+  const current = destinationPath.value.trim();
+  if (!current || normalizedPathText(current) === normalizedPathText(defaultDestination)) {
+    destinationStatus.textContent = 'Destinazione predefinita dell’app';
+  } else {
+    destinationStatus.textContent = 'Cartella personalizzata';
+  }
+}
+
+function restoreDownloadPreferences() {
+  try {
+    const savedDestination = window.localStorage.getItem(preferenceKeys.destination);
+    const savedLayout = window.localStorage.getItem(preferenceKeys.layout);
+    if (savedDestination) destinationPath.value = savedDestination;
+    if (savedLayout && Object.prototype.hasOwnProperty.call(layoutLabels, savedLayout)) {
+      const radio = document.querySelector(`input[name="outputLayout"][value="${savedLayout}"]`);
+      if (radio) radio.checked = true;
+    }
+  } catch {
+    // Local storage is optional; the app still works with per-download choices.
+  }
+  updateDestinationStatus();
+}
+
+function saveDownloadPreferences(config) {
+  try {
+    window.localStorage.setItem(preferenceKeys.destination, config.destination_root);
+    window.localStorage.setItem(preferenceKeys.layout, config.layout);
+  } catch {
+    // Ignore browsers that disable local storage on localhost.
+  }
+}
+
+function formatElapsed(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+function labelForStatus(status) {
+  return {
+    queued: 'In coda…',
+    resolving: 'Identifico il contenuto…',
+    running: 'Download in corso…',
+    canceling: 'Sto annullando…',
+    canceled: 'Download annullato',
+    done: 'Download completato',
+    partial: 'Completato con alcuni errori',
+    error: 'Download fallito'
+  }[status] || status;
+}
+
+function subtitleForStatus(status, count, failedCount = 0, expectedCount = 0, presentCount = 0, searchDone = 0, matchedCount = 0, legacyCount = 0) {
+  const coverage = expectedCount ? `${presentCount}/${expectedCount} voci Spotify presenti` : '';
+  const searchProgress = searchDone ? `${searchDone} tracce analizzate, ${matchedCount} con sorgente verificata` : '';
+  return {
+    queued: 'Il motore sta per partire.',
+    resolving: searchProgress || (expectedCount ? `Manifest Spotify: ${expectedCount} voci. Verifico titolo, artista, versione e durata.` : 'Recupero il manifest e i metadata Spotify.'),
+    running: coverage ? `${coverage}. Scarico solo sorgenti che superano i controlli di corrispondenza.` : (count ? `${count} file già pronti nella destinazione.` : 'Scarico le sorgenti già verificate.'),
+    canceling: 'Interrompo il processo e lascio intatti i file già completati.',
+    canceled: coverage || `${count} file completati prima dell’annullamento.`,
+    done: coverage ? `${coverage}. Nessuna voce del manifest risulta mancante${legacyCount ? `; ${legacyCount} file legacy sono stati preservati` : ''}.` : `${count} MP3 pronti, numerati e completi di tag.`,
+    partial: coverage ? `${coverage}; ${failedCount || 'alcune'} voci restano mancanti.` : `${count} MP3 pronti; ${failedCount || 'alcune'} tracce non sono state trovate o scaricate.`,
+    error: expectedCount ? `0/${expectedCount} voci Spotify completate oppure il motore ha incontrato un errore.` : 'Nessun file completato oppure il motore ha incontrato un errore.'
+  }[status] || '';
+}
+
+function pathForDownload(jobId, relativePath) {
+  const encoded = relativePath.split('/').map(encodeURIComponent).join('/');
+  return `/file/${jobId}/${encoded}`;
+}
+
+const trackStateLabels = {
+  waiting: 'In attesa',
+  searching: 'In ricerca',
+  matched: 'Sorgente trovata',
+  unmatched: 'Da recuperare',
+  downloading: 'In download',
+  ready: 'MP3 pronto',
+  missing: 'Non recuperata',
+  unknown: 'Metadata mancanti',
+  canceled: 'Non completata'
+};
+
+function renderTracks(jobId, tracks, files = [], jobStatus = 'queued') {
+  const sourceRows = tracks.length ? tracks : files.map((file, index) => ({
+    key: file.path || String(index),
+    number: file.track?.split('/')[0] || String(index + 1),
+    title: file.title || file.filename,
+    artist: file.artist,
+    album: file.album,
+    duration: file.duration,
+    state: 'ready',
+    file_path: file.path
+  }));
+  const ready = sourceRows.filter((row) => row.state === 'ready').length;
+  const pending = sourceRows.length - ready;
+  const shown = sourceRows.filter((row) => activeTrackFilter === 'all'
+    || (activeTrackFilter === 'ready' ? row.state === 'ready' : row.state !== 'ready'));
+  trackSummary.textContent = sourceRows.length
+    ? `${sourceRows.length} voci · ${ready} MP3 pronti · ${pending} da completare`
+    : 'L’elenco completo apparirà dopo la lettura di Spotify, prima del download.';
+  trackFilters.classList.toggle('hidden', !sourceRows.length);
+  for (const button of trackFilters.querySelectorAll('[data-track-filter]')) {
+    const selected = button.dataset.trackFilter === activeTrackFilter;
+    button.classList.toggle('active', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  }
+  const fingerprint = JSON.stringify([jobId, jobStatus, activeTrackFilter, shown.map((row) =>
+    [row.key, row.state, row.file_path, row.title, row.artist, row.album, row.number, row.duration])]);
+  if (fingerprint === lastTrackFingerprint) return;
+  lastTrackFingerprint = fingerprint;
+
+  if (!sourceRows.length) {
+    const message = ['error', 'canceled'].includes(jobStatus)
+      ? 'Elenco Spotify non disponibile. Controlla il log tecnico per il motivo.'
+      : 'Sto preparando l’elenco delle tracce Spotify…';
+    filesBody.innerHTML = `<tr class="empty-row"><td colspan="7">${message}</td></tr>`;
+    return;
+  }
+  if (!shown.length) {
+    filesBody.innerHTML = '<tr class="empty-row"><td colspan="7">Nessuna traccia per questo filtro.</td></tr>';
+    return;
+  }
+  const fragment = document.createDocumentFragment();
+  for (const track of shown) {
+    const row = document.createElement('tr');
+    row.className = `track-row track-row-${['ready', 'missing', 'unmatched', 'downloading'].includes(track.state) ? track.state : 'waiting'}`;
+    const state = trackStateLabels[track.state] || 'In attesa';
+    const link = track.file_path
+      ? `<a class="track-link" href="${pathForDownload(jobId, track.file_path)}" title="Scarica questo MP3">MP3 ↓</a>`
+      : '<span class="table-empty-action">—</span>';
+    row.innerHTML = `
+      <td class="track-number">${escapeHtml(track.number || '—')}</td>
+      <td class="title-cell" title="${escapeHtml(track.title || '')}">${escapeHtml(track.title || '—')}</td>
+      <td>${escapeHtml(track.artist || '—')}</td>
+      <td>${escapeHtml(track.album || '—')}</td>
+      <td>${escapeHtml(track.duration || '—')}</td>
+      <td><span class="track-state state-${escapeHtml(track.state || 'waiting')}">${escapeHtml(state)}</span></td>
+      <td>${link}</td>
+    `;
+    fragment.appendChild(row);
+  }
+  filesBody.replaceChildren(fragment);
+}
+
+function escapeHtml(text) {
+  const div = document.createElement('div');
+  div.textContent = String(text ?? '');
+  return div.innerHTML;
+}
+
+function safeExampleText(text, fallback) {
+  const cleaned = String(text || '')
+    .replace(/[\\/:*?"<>|]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || fallback;
+}
+
+function detectTypeFromUrl(value) {
+  const url = String(value || '').trim();
+  const uri = url.match(/^spotify:(track|album|playlist|artist):/i);
+  if (uri) return uri[1].toLowerCase();
+  const path = url.replace(/^https?:\/\/[^/]+\//i, '').split(/[?#]/)[0];
+  const parts = path.split('/').filter(Boolean).filter((part) => !part.startsWith('intl-'));
+  const embedIndex = parts[0] === 'embed' ? 1 : 0;
+  const type = parts[embedIndex];
+  return ['track', 'album', 'playlist', 'artist'].includes(type) ? type : 'music';
+}
+
+function setPreview(data, sourceUrl) {
+  currentPreview = data;
+  currentPreviewUrl = sourceUrl;
+  previewTitle.textContent = data.title;
+  previewType.textContent = typeLabels[data.type] || 'Spotify';
+  if (data.thumbnail) {
+    previewImage.src = data.thumbnail;
+    previewImage.classList.remove('hidden');
+  } else {
+    previewImage.removeAttribute('src');
+    previewImage.classList.add('hidden');
+  }
+  previewCard.classList.remove('hidden');
+  previewCard.classList.toggle('no-cover', !data.thumbnail);
+  renderLayoutPreview();
+}
+
+function clearPreview() {
+  currentPreview = null;
+  currentPreviewUrl = '';
+  previewCard.classList.add('hidden');
+  previewImage.removeAttribute('src');
+}
+
+async function requestPreview() {
+  const url = urlInput.value.trim();
+  clearUrlBtn.classList.toggle('hidden', !url);
+  if (!url || (!url.includes('spotify.com') && !url.startsWith('spotify:') && !url.includes('spotify.link'))) {
+    clearPreview();
+    return null;
+  }
+
+  if (currentPreview && currentPreviewUrl === url) return currentPreview;
+  if (previewController) previewController.abort();
+  previewController = new AbortController();
+
+  try {
+    const res = await fetch('/api/preview', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url}),
+      signal: previewController.signal
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      clearPreview();
+      return null;
+    }
+    setPreview(data, url);
+    return data;
+  } catch (err) {
+    if (err.name !== 'AbortError') clearPreview();
+    return null;
+  }
+}
+
+function schedulePreview() {
+  currentPreview = null;
+  currentPreviewUrl = '';
+  window.clearTimeout(previewTimer);
+  previewTimer = window.setTimeout(requestPreview, 420);
+}
+
+function selectedLayout() {
+  return document.querySelector('input[name="outputLayout"]:checked')?.value || 'content';
+}
+
+function destinationBaseLabel() {
+  const value = destinationPath.value.trim() || defaultDestination || 'downloads';
+  const trimmed = value.replace(/[\\/]+$/, '');
+  const parts = trimmed.split(/[\\/]/).filter(Boolean);
+  return safeExampleText(parts.at(-1), 'downloads');
+}
+
+function renderLayoutPreview() {
+  if (!layoutTree) return;
+  const layout = selectedLayout();
+  activeLayout = layout;
+  const type = currentPreview?.type || detectTypeFromUrl(urlInput.value);
+  const contentTitle = safeExampleText(currentPreview?.title, type === 'track' ? 'Nome canzone' : `Nome ${typeLabels[type] || 'contenuto'}`);
+  const base = destinationBaseLabel();
+  const artist = type === 'artist' ? contentTitle : 'Nome artista';
+  const album = type === 'album' ? contentTitle : 'Nome album';
+  const trackTitle = type === 'track' ? contentTitle : 'Nome canzone';
+  const fileOne = type === 'track' ? `02 ${trackTitle}.mp3` : '01 Prima canzone.mp3';
+  const fileTwo = type === 'track' ? null : '02 Seconda canzone.mp3';
+
+  const filesAt = (indent) => {
+    const lines = [`${indent}${fileTwo ? '├──' : '└──'} ${fileOne}`];
+    if (fileTwo) lines.push(`${indent}└── ${fileTwo}`);
+    return lines;
+  };
+
+  let lines = [`${base}/`];
+  if (layout === 'flat') {
+    lines.push(...filesAt(''));
+  } else if (layout === 'content') {
+    lines.push(`└── ${contentTitle}/`);
+    lines.push(...filesAt('    '));
+  } else if (layout === 'album') {
+    lines.push(`└── ${album}/`);
+    lines.push(...filesAt('    '));
+  } else if (layout === 'artist') {
+    lines.push(`└── ${artist}/`);
+    lines.push(...filesAt('    '));
+  } else if (layout === 'artist_album') {
+    lines.push(`└── ${artist}/`);
+    lines.push(`    └── ${album}/`);
+    lines.push(...filesAt('        '));
+  } else if (layout === 'content_artist_album') {
+    lines.push(`└── ${contentTitle}/`);
+    lines.push(`    └── ${artist}/`);
+    lines.push(`        └── ${album}/`);
+    lines.push(...filesAt('            '));
+  }
+
+  layoutTree.textContent = lines.join('\n');
+  layoutPreviewBadge.textContent = layoutLabels[layout] || 'Struttura';
+  document.querySelectorAll('.layout-card').forEach((card) => {
+    card.classList.toggle('selected', Boolean(card.querySelector('input:checked')));
+  });
+
+  if (filenameRuleText) {
+    if (type === 'playlist' && playlistNumbering.checked) {
+      filenameRuleText.innerHTML = 'Ordine playlist attivo: i file usano <code>01</code>, <code>02</code>, <code>03</code> secondo la posizione nella playlist. Non devi gestire manualmente il numero disco.';
+    } else {
+      filenameRuleText.innerHTML = 'Automatico: con un solo disco ottieni <code>01 Nome canzone.mp3</code>, <code>02 Nome canzone.mp3</code>, ecc. Solo se i metadata indicano più dischi l’app usa <code>1-01</code>, <code>2-01</code>, ecc.';
+    }
+  }
+
+  let warning = '';
+  if (layout === 'flat') {
+    warning = 'Modalità più compatta: se due brani producono lo stesso nome, l’app aggiunge un suffisso per evitare sovrascritture. La cancellazione rimuove solo i file associati a questo download.';
+  } else if (['album', 'artist', 'artist_album'].includes(layout) && ['playlist', 'artist'].includes(type)) {
+    warning = 'Questo contenuto può creare più cartelle, perché i brani possono appartenere ad artisti o album diversi.';
+  } else if (layout === 'content_artist_album') {
+    warning = 'Struttura più profonda ma molto ordinata: utile soprattutto per playlist e raccolte grandi.';
+  }
+  layoutWarning.textContent = warning;
+  layoutWarning.classList.toggle('hidden', !warning);
+}
+
+async function openDownloadChooser() {
+  hideError();
+  hideModalError();
+  if (previewTimer) {
+    window.clearTimeout(previewTimer);
+    previewTimer = null;
+  }
+  const url = urlInput.value.trim();
+  if (!url) {
+    showError('Incolla prima un link Spotify.');
+    urlInput.focus();
+    return;
+  }
+
+  if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
+  if (!currentPreview || currentPreviewUrl !== url) await requestPreview();
+  renderLayoutPreview();
+  downloadModal.classList.remove('hidden');
+  document.body.classList.add('modal-open');
+  window.setTimeout(() => destinationPath.focus(), 40);
+}
+
+function closeDownloadChooser() {
+  downloadModal.classList.add('hidden');
+  document.body.classList.remove('modal-open');
+  hideModalError();
+  startBtn.focus();
+}
+
+async function beginDownload(config, errorSurface = 'page') {
+  hideError();
+  if (pollTimer) window.clearInterval(pollTimer);
+  completionNotified = false;
+  startBtn.disabled = true;
+  startBtn.textContent = 'Avvio…';
+  activeLayout = config.layout || 'content';
+
+  try {
+    const res = await fetch('/api/start', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(config)
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Impossibile avviare il download.');
+
+    resetExportPanel();
+    activeJob = data.job_id;
+    startBtn.textContent = 'In corso…';
+    activeDownloadConfig = {...config};
+    try { window.sessionStorage.setItem(activeJobStorageKey, JSON.stringify({job_id: activeJob, config})); } catch {}
+    saveDownloadPreferences(config);
+    mp3Count.textContent = '0';
+    spotifyCount.textContent = '—';
+    elapsed.textContent = '0:00';
+    statusTitle.textContent = 'Preparazione…';
+    statusSubtitle.textContent = 'Creo il manifest Spotify e verifico le sorgenti audio prima di scaricare.';
+    folderNameEl.textContent = config.destination_root || 'In preparazione…';
+    folderNameEl.title = config.destination_root || '';
+    jobPanel.classList.remove('hidden');
+    lastTrackFingerprint = '';
+    activeTrackFilter = 'all';
+    renderTracks(activeJob, [], []);
+    runningActions.classList.remove('hidden');
+    doneActions.classList.add('hidden');
+    zipNote.classList.add('hidden');
+    spinner.classList.remove('hidden');
+    progressBar.classList.remove('finished', 'canceled');
+    progressBar.classList.add('indeterminate');
+    clearBtn.textContent = 'Elimina MP3 di questo download';
+    jobPanel.scrollIntoView({behavior: 'smooth', block: 'start'});
+
+    await pollStatus();
+    if (activeJob && !completionNotified) pollTimer = window.setInterval(pollStatus, 1200);
+    return true;
+  } catch (err) {
+    if (errorSurface === 'modal') showModalError(err.message);
+    else showError(err.message);
+    startBtn.disabled = false;
+    startBtn.textContent = 'Scarica';
+    return false;
+  }
+}
+
+async function confirmDownload() {
+  hideModalError();
+  const destination = destinationPath.value.trim() || defaultDestination;
+  if (!destination) {
+    showModalError('Indica una cartella di destinazione.');
+    destinationPath.focus();
+    return;
+  }
+
+  const config = {
+    url: urlInput.value.trim(),
+    bitrate: bitrate.value,
+    playlist_numbering: playlistNumbering.checked,
+    refresh_metadata: refreshMetadata.checked,
+    destination_root: destination,
+    layout: selectedLayout()
+  };
+
+  confirmDownloadBtn.disabled = true;
+  confirmDownloadBtn.textContent = 'Avvio…';
+  const started = await beginDownload(config, 'modal');
+  confirmDownloadBtn.disabled = false;
+  confirmDownloadBtn.textContent = 'Avvia download';
+  if (started) closeDownloadChooser();
+}
+
+async function pollStatus() {
+  if (!activeJob || statusPollInFlight) return;
+  statusPollInFlight = true;
+  const polledJob = activeJob;
+
+  try {
+    const res = await fetch(`/api/status/${polledJob}`);
+    const data = await res.json();
+    if (!res.ok) {
+      const error = new Error(data.error || 'Errore durante la lettura dello stato.');
+      error.status = res.status;
+      throw error;
+    }
+
+    if (polledJob !== activeJob) return;
+    lastJobData = data;
+    statusTitle.textContent = labelForStatus(data.status);
+    statusSubtitle.textContent = subtitleForStatus(data.status, data.mp3_count, data.failed_count, data.expected_count, data.present_count, data.search_done_count, data.matched_count, data.legacy_count);
+    mp3Count.textContent = data.mp3_count;
+    spotifyCount.textContent = data.expected_count ? `${data.present_count}/${data.expected_count}` : '—';
+    elapsed.textContent = formatElapsed(data.elapsed);
+    const destination = data.destination_path || data.folder_name || 'In preparazione…';
+    folderNameEl.textContent = destination;
+    folderNameEl.title = destination;
+    activeLayout = data.layout || activeLayout;
+    clearBtn.textContent = 'Elimina MP3 di questo download';
+    const nextLogs = data.logs.length ? data.logs.join('\n') : 'In attesa…';
+    if (logsEl.textContent !== nextLogs) {
+      const atBottom = logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight < 24;
+      logsEl.textContent = nextLogs;
+      if (atBottom) logsEl.scrollTop = logsEl.scrollHeight;
+    }
+    renderTracks(activeJob, data.tracks || [], data.files || [], data.status);
+    if (data.expected_count) {
+      const ratio = Math.min(100, Math.max(0, (data.present_count || 0) / data.expected_count * 100));
+      progressBar.style.width = `${ratio}%`;
+      progressBar.classList.remove('indeterminate');
+      progressTrack.setAttribute('aria-valuenow', String(Math.round(ratio)));
+    } else {
+      progressBar.style.width = '';
+      progressBar.classList.add('indeterminate');
+      progressTrack.removeAttribute('aria-valuenow');
+    }
+
+    const running = ['queued', 'resolving', 'running', 'canceling'].includes(data.status);
+    spinner.classList.toggle('hidden', !running);
+    runningActions.classList.toggle('hidden', !running);
+    doneActions.classList.toggle('hidden', running);
+    const retryable = ['partial', 'error', 'canceled'].includes(data.status) && Boolean(activeDownloadConfig);
+    retryMissingBtn.classList.toggle('hidden', !retryable);
+    if (retryable) {
+      retryMissingBtn.textContent = data.failed_count
+        ? `Riprova ${data.failed_count} mancanti`
+        : 'Riprova mancanti';
+    }
+    progressBar.classList.toggle('finished', data.status === 'done');
+    progressBar.classList.toggle('canceled', data.status === 'canceled');
+
+    if (!running) {
+      if (pollTimer) window.clearInterval(pollTimer);
+      pollTimer = null;
+      startBtn.disabled = false;
+      startBtn.textContent = 'Scarica';
+      zipNote.classList.toggle('hidden', !data.zip_available);
+      zipBtn.classList.toggle('disabled', !data.zip_available);
+      zipBtn.href = data.zip_available ? `/download/${activeJob}` : '#';
+      updateExportChoices(data);
+      document.title = data.status === 'done' ? 'Completato · Spotify → MP3' : 'Spotify → MP3';
+
+      if (!completionNotified) {
+        completionNotified = true;
+        const completionMessage = data.status === 'done'
+          ? 'Download completato.'
+          : data.status === 'partial'
+            ? `${data.present_count || data.mp3_count}/${data.expected_count || '?'} voci Spotify presenti; ${data.failed_count || 'alcune'} mancanti.`
+            : labelForStatus(data.status);
+        showToast(completionMessage);
+        loadLibrary();
+      }
+    } else {
+      document.title = `${data.mp3_count} MP3 · Download in corso`;
+    }
+  } catch (err) {
+    if (polledJob !== activeJob) return;
+    showError(`Non riesco ad aggiornare il pannello: ${err.message}`);
+    if (err.status === 404) {
+      try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+      if (pollTimer) window.clearInterval(pollTimer);
+      pollTimer = null;
+      activeJob = null;
+      jobPanel.classList.add('hidden');
+      startBtn.disabled = false;
+      startBtn.textContent = 'Scarica';
+      showError('Il job non è più disponibile, probabilmente perché il server è stato riavviato. I file già scaricati restano nella libreria.');
+    }
+  } finally {
+    statusPollInFlight = false;
+  }
+}
+
+async function loadLibrary() {
+  try {
+    const res = await fetch('/api/library');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Libreria non disponibile.');
+
+    if (!data.items.length) {
+      libraryGrid.innerHTML = '<div class="library-empty">Nessun download disponibile.</div>';
+      return;
+    }
+
+    libraryGrid.innerHTML = '';
+    data.items.forEach((item) => {
+      const card = document.createElement('article');
+      card.className = 'library-card';
+      card.innerHTML = `
+        <div class="library-card-head">
+          <strong title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</strong>
+          <span class="type-chip">${escapeHtml(typeLabels[item.type] || 'Musica')}</span>
+        </div>
+        <div class="library-meta">
+          <span>${item.count} MP3</span><span>·</span><span>${escapeHtml(item.modified_label)}</span><span>·</span><span>${escapeHtml(layoutLabels[item.layout] || 'Cartella contenuto')}</span>
+        </div>
+        <div class="library-destination" title="${escapeHtml(item.destination)}">${escapeHtml(item.destination)}</div>
+        <button class="secondary small">Apri cartella</button>
+      `;
+      card.querySelector('button').addEventListener('click', async () => {
+        try { await postJson('/api/library/open', {id: item.id}); }
+        catch (err) { showError(err.message); }
+      });
+      libraryGrid.appendChild(card);
+    });
+  } catch (err) {
+    libraryGrid.innerHTML = `<div class="library-empty">${escapeHtml(err.message)}</div>`;
+  }
+}
+
+async function loadSystemStatus() {
+  try {
+    const res = await fetch('/api/system');
+    const data = await res.json();
+    if (!res.ok) throw new Error();
+    defaultDestination = data.downloads || '';
+    if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
+    restoreDownloadPreferences();
+    const denoState = data.deno_available ? 'Deno ✓' : 'Deno ⚠';
+    systemStatus.innerHTML = `<i></i> v${escapeHtml(data.version || '3.7')} · ${escapeHtml(data.platform)} · spotDL ${escapeHtml(data.spotdl)} · ${denoState}`;
+    systemStatus.title = data.deno_available
+      ? `Deno disponibile: ${data.deno || 'rilevato'}`
+      : 'Deno non rilevato: alcuni download YouTube possono fallire. Esegui REPAIR per ritentare la configurazione.';
+    systemStatus.title += `\nPython ${data.python}\nDownloads predefinita: ${data.downloads}`;
+
+    const manager = data.file_manager || 'file manager';
+    openDownloadsTop.title = `Apri downloads predefinita nel ${manager}`;
+    openFolderBtn.textContent = `Apri nel ${manager}`;
+    if (data.platform === 'macOS') {
+      metadataHint.textContent = 'Tag ID3 leggibili dall’app, Finder, Quick Look e app musicali';
+      footerText.innerHTML = 'Tutto gira sul tuo Mac, su <code>127.0.0.1</code>. Gli MP3 vengono salvati soltanto nella destinazione che scegli.';
+    } else if (data.platform === 'Windows') {
+      metadataHint.textContent = 'Tag ID3 leggibili da Esplora file e dall’app';
+      footerText.innerHTML = 'Tutto gira sul tuo PC, su <code>127.0.0.1</code>. Gli MP3 vengono salvati soltanto nella destinazione che scegli.';
+    } else {
+      footerText.innerHTML = 'Tutto gira in locale, su <code>127.0.0.1</code>. Gli MP3 vengono salvati soltanto nella destinazione che scegli.';
+    }
+    renderLayoutPreview();
+  } catch {
+    systemStatus.innerHTML = '<i></i> Locale';
+  }
+}
+
+pasteBtn.addEventListener('click', async () => {
+  hideError();
+  try {
+    urlInput.value = await navigator.clipboard.readText();
+    urlInput.dispatchEvent(new Event('input'));
+    urlInput.focus();
+  } catch {
+    const shortcut = navigator.platform.toLowerCase().includes('mac') ? '⌘V' : 'CTRL+V';
+    showError(`Il browser non ha consentito di leggere gli appunti. Incolla con ${shortcut}.`);
+  }
+});
+
+clearUrlBtn.addEventListener('click', () => {
+  urlInput.value = '';
+  clearUrlBtn.classList.add('hidden');
+  clearPreview();
+  urlInput.focus();
+});
+
+urlInput.addEventListener('input', schedulePreview);
+urlInput.addEventListener('paste', () => window.setTimeout(schedulePreview, 20));
+urlInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') openDownloadChooser();
+});
+startBtn.addEventListener('click', openDownloadChooser);
+
+downloadModalClose.addEventListener('click', closeDownloadChooser);
+cancelModalBtn.addEventListener('click', closeDownloadChooser);
+downloadModal.addEventListener('click', (event) => {
+  if (event.target === downloadModal) closeDownloadChooser();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !downloadModal.classList.contains('hidden')) closeDownloadChooser();
+});
+
+layoutGrid.addEventListener('change', renderLayoutPreview);
+playlistNumbering.addEventListener('change', renderLayoutPreview);
+destinationPath.addEventListener('input', () => {
+  updateDestinationStatus();
+  renderLayoutPreview();
+});
+destinationPath.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    confirmDownload();
+  }
+});
+resetDestinationBtn.addEventListener('click', () => {
+  destinationPath.value = defaultDestination;
+  try {
+    window.localStorage.removeItem(preferenceKeys.destination);
+  } catch {
+    // Preference cleanup is optional.
+  }
+  hideModalError();
+  updateDestinationStatus('Destinazione predefinita dell’app');
+  renderLayoutPreview();
+  destinationPath.focus();
+});
+
+browseDestinationBtn.addEventListener('click', async () => {
+  hideModalError();
+  browseDestinationBtn.disabled = true;
+  const oldLabel = browseDestinationBtn.textContent;
+  browseDestinationBtn.textContent = 'Apro selettore…';
+  try {
+    const res = await fetch('/api/pick-folder', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({initial: destinationPath.value.trim() || defaultDestination})
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Selettore cartella non disponibile.');
+    if (!data.canceled && data.path) {
+      destinationPath.value = data.path;
+      updateDestinationStatus();
+      renderLayoutPreview();
+      showToast('Destinazione aggiornata.');
+    }
+  } catch (err) {
+    showModalError(`${err.message} In alternativa incolla il percorso qui sopra oppure premi “Usa Downloads”.`);
+  } finally {
+    browseDestinationBtn.disabled = false;
+    browseDestinationBtn.textContent = oldLabel;
+  }
+});
+
+confirmDownloadBtn.addEventListener('click', confirmDownload);
+
+async function postJson(url, payload = null) {
+  const options = {method: 'POST'};
+  if (payload !== null) {
+    options.headers = {'Content-Type': 'application/json'};
+    options.body = JSON.stringify(payload);
+  }
+  let response;
+  try {
+    response = await fetch(url, options);
+  } catch {
+    throw new Error('Server locale non raggiungibile. Controlla che la finestra di avvio sia ancora aperta.');
+  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Operazione non riuscita (${response.status}).`);
+  return data;
+}
+
+cancelBtn.addEventListener('click', async () => {
+  if (!activeJob || !window.confirm('Vuoi interrompere il download? I file già completati resteranno nella destinazione.')) return;
+  cancelBtn.disabled = true;
+  try {
+    await postJson(`/api/cancel/${activeJob}`);
+    showToast('Annullamento richiesto.');
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    cancelBtn.disabled = false;
+  }
+});
+
+openFolderBtn.addEventListener('click', async () => {
+  if (!activeJob) return;
+  try { await postJson(`/api/open-folder/${activeJob}`); }
+  catch (err) { showError(err.message); }
+});
+
+openDownloadsTop.addEventListener('click', async () => {
+  try { await postJson('/api/open-downloads'); }
+  catch (err) { showError(err.message); }
+});
+
+zipBtn.addEventListener('click', () => {
+  if (!zipBtn.classList.contains('disabled')) showToast('Creo lo ZIP temporaneo…');
+});
+
+function resetExportPanel() {
+  window.clearTimeout(exportTimer);
+  exportTimer = null;
+  exportPanelJob = null;
+  exportPanel.classList.add('hidden');
+  exportToggle.setAttribute('aria-expanded', 'false');
+  exportOpen.classList.add('hidden');
+  exportProgress.classList.add('hidden');
+  exportErrors.classList.add('hidden');
+  exportErrors.textContent = '';
+  exportStatus.textContent = '';
+  exportStart.disabled = false;
+  exportFormat.disabled = false;
+  exportTrack.disabled = false;
+}
+
+function updateExportChoices(data) {
+  const paths = new Map();
+  for (const track of data.tracks || []) {
+    if (track.state === 'ready' && track.file_path) paths.set(track.file_path, track.title || track.file_path);
+  }
+  exportToggle.disabled = !paths.size;
+  if (!paths.size) return;
+  const selected = exportTrack.value;
+  exportTrack.replaceChildren(new Option(`Tutte le tracce disponibili (${paths.size})`, ''));
+  for (const [path, title] of paths) exportTrack.add(new Option(`${title} — ${path.split('/').at(-1)}`, path));
+  if (paths.has(selected)) exportTrack.value = selected;
+}
+
+const exportHints = {
+  wav: 'WAV non compresso, utile per editing audio. I file possono occupare molto spazio.',
+  flac: 'FLAC comprime senza ulteriori perdite rispetto all’audio MP3 decodificato.',
+  m4a: 'AAC in contenitore M4A, pratico per dispositivi Apple.',
+  opus: 'Opus: audio compresso efficiente, adatto a lettori moderni.',
+  ogg: 'Ogg Vorbis: formato compresso aperto.',
+  aiff: 'AIFF non compresso, utile per strumenti di produzione audio.'
+};
+exportFormat.addEventListener('change', () => {
+  exportHint.textContent = `${exportHints[exportFormat.value]} La conversione non recupera la qualità persa nell’MP3.`;
+});
+
+async function pollExport(jobId) {
+  if (jobId !== activeJob || jobId !== exportPanelJob) return;
+  window.clearTimeout(exportTimer);
+  try {
+    const res = await fetch(`/api/export/${jobId}`);
+    const state = await res.json();
+    if (!res.ok) throw new Error(state.error || 'Stato esportazione non disponibile.');
+    if (jobId !== activeJob || jobId !== exportPanelJob) return;
+    const running = state.status === 'running';
+    const idle = !state.status || state.status === 'idle';
+    exportStart.disabled = running || exportRequest;
+    exportFormat.disabled = running;
+    exportTrack.disabled = running;
+    exportProgress.classList.toggle('hidden', idle);
+    exportOpen.classList.toggle('hidden', !state.folder || running);
+    exportErrors.classList.toggle('hidden', !state.errors?.length);
+    exportErrors.textContent = (state.errors || []).join('\n');
+    if (idle) { exportStatus.textContent = ''; return; }
+    exportProgress.max = Math.max(1, state.total || 1);
+    exportProgress.value = (state.completed || 0) + (state.errors || []).length;
+    const label = {running:'Esportazione in corso',done:'Esportazione completata',partial:'Esportazione parziale',error:'Esportazione non riuscita'}[state.status] || state.status;
+    exportStatus.textContent = `${label}: ${state.completed}/${state.total} file ${String(state.format || '').toUpperCase()}${state.current ? ` · ${state.current}` : ''}${!running && state.folder ? ` · ${state.folder}` : ''}`;
+    if (running) exportTimer = window.setTimeout(() => pollExport(jobId), 1000);
+  } catch (err) {
+    if (jobId !== activeJob || jobId !== exportPanelJob) return;
+    exportStatus.textContent = `Non riesco a leggere lo stato: ${err.message}. Riprovo…`;
+    exportTimer = window.setTimeout(() => pollExport(jobId), 2000);
+  }
+}
+exportToggle.addEventListener('click', () => {
+  if (!activeJob) return;
+  const opening = exportPanel.classList.contains('hidden');
+  exportPanel.classList.toggle('hidden', !opening);
+  exportToggle.setAttribute('aria-expanded', String(opening));
+  if (opening) {
+    exportPanelJob = activeJob;
+    pollExport(activeJob);
+    exportFormat.focus();
+  } else {
+    window.clearTimeout(exportTimer);
+    exportPanelJob = null;
+  }
+});
+exportStart.addEventListener('click', async () => {
+  if (!activeJob || exportRequest || exportStart.disabled) return;
+  const jobId = activeJob;
+  exportRequest = true;
+  exportStart.disabled = true;
+  exportStatus.textContent = 'Avvio esportazione…';
+  try {
+    await postJson(`/api/export/${jobId}`, {format: exportFormat.value, file: exportTrack.value || null});
+    exportRequest = false;
+    await pollExport(jobId);
+  } catch (err) {
+    if (jobId === activeJob) exportStatus.textContent = err.message;
+    exportStart.disabled = false;
+  } finally { exportRequest = false; }
+});
+exportOpen.addEventListener('click', async () => {
+  if (!activeJob) return;
+  try { await postJson(`/api/export/${activeJob}/open`); }
+  catch (err) { exportStatus.textContent = err.message; }
+});
+
+retryMissingBtn.addEventListener('click', async () => {
+  if (!activeDownloadConfig) {
+    showError('Le opzioni del download originale non sono più disponibili. Avvialo di nuovo dal link Spotify.');
+    return;
+  }
+  showToast('Riprovo le tracce mancanti; gli MP3 già presenti verranno saltati.');
+  await beginDownload({...activeDownloadConfig});
+});
+
+newDownloadBtn.addEventListener('click', () => {
+  resetExportPanel();
+  activeJob = null;
+  activeDownloadConfig = null;
+  lastJobData = null;
+  try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+  jobPanel.classList.add('hidden');
+  urlInput.value = '';
+  clearPreview();
+  clearUrlBtn.classList.add('hidden');
+  document.title = 'Spotify → MP3';
+  window.scrollTo({top: 0, behavior: 'smooth'});
+  window.setTimeout(() => urlInput.focus(), 350);
+});
+
+clearBtn.addEventListener('click', async () => {
+  if (!activeJob) return;
+  const message = 'Vuoi eliminare gli MP3 associati a questo download? La cartella e tutti gli altri file resteranno intatti.';
+  if (!window.confirm(message)) return;
+  clearBtn.disabled = true;
+  try {
+    const data = await postJson(`/api/clear/${activeJob}`);
+    resetExportPanel();
+    activeJob = null;
+    activeDownloadConfig = null;
+    try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
+    jobPanel.classList.add('hidden');
+    showToast(data.skipped_count
+      ? `${data.removed_count} MP3 eliminati; ${data.skipped_count} file non associabili preservati.`
+      : `${data.removed_count || 0} MP3 del download eliminati.`);
+    loadLibrary();
+  } catch (err) {
+    showError(err.message);
+  } finally {
+    clearBtn.disabled = false;
+  }
+});
+
+refreshLibraryBtn.addEventListener('click', loadLibrary);
+
+trackFilters.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-track-filter]');
+  if (!button) return;
+  activeTrackFilter = button.dataset.trackFilter;
+  lastTrackFingerprint = '';
+  if (lastJobData && activeJob) renderTracks(activeJob, lastJobData.tracks || [], lastJobData.files || [], lastJobData.status);
+});
+
+async function restoreActiveJob() {
+  let saved = null;
+  try { saved = JSON.parse(window.sessionStorage.getItem(activeJobStorageKey) || 'null'); } catch {}
+  if (!saved || !/^[a-f0-9]{12}$/.test(String(saved.job_id || ''))) return;
+  activeJob = saved.job_id;
+  activeDownloadConfig = saved.config || null;
+  jobPanel.classList.remove('hidden');
+  await pollStatus();
+  if (activeJob && !completionNotified) pollTimer = window.setInterval(pollStatus, 1200);
+}
+
+loadSystemStatus();
+loadLibrary();
+renderLayoutPreview();
+restoreActiveJob();
+urlInput.focus();

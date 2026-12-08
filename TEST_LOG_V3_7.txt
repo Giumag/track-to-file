@@ -1,0 +1,46 @@
+=== v3.7 | 2026-12-07 | ambiente Linux ===
+Python 3.13.5
+ffmpeg version 7.1.5-0+deb13u1 Copyright (c) 2000-2026 the FFmpeg developers
+Chromium 144.0.7559.96 built on Debian GNU/Linux 13 (trixie)
+--- Python/JS/shell
+PASS: Python compile
+PASS: JS syntax
+PASS: macOS bash syntax
+--- tests/test_v35_matching.py
+PASS: v3.5 strict title/artist/version/duration matching tests
+--- tests/test_v35_helpers.py
+PASS: v3.5 helper/index/layout/naming/picker/manifest/resolver tests
+--- tests/test_v35_frontend_static.py
+PASS: frontend static checks (68 unique IDs, 66 JS DOM refs, 6 layouts)
+--- tests/test_v36_regressions.py
+PASS: v3.6 backend manifest→status before audio, playlist duplicates/gaps, track state reconciliation, safe deletion, concurrent index writes
+--- tests/test_v361_performance.py
+PASS: preview reuse, copy isolation, explicit refresh, TTL (2 calls -> 1 for preview+start)
+PASS: 10 simulated polls -> 4 scans; terminal checks always fresh (60% fewer scans in this test)
+PASS: scope change invalidates status cache
+PASS: actual generated MP3, ID3/WOAS/ISRC, relative path cache, cache copy
+PASS: recreated virtual environment cannot reuse stale setup state
+PASS: duplicate successful provider responses reused; invalid candidate still rejected
+PASS: terminal transition during polling forces fresh result; logs snapshot coherent
+--- tests/test_v37.py
+PASS: exact-catalog fixture: 14 provider calls (full search) -> 1 (quick); same top URL
+PASS: ambiguous title, album, artist, duration, explicit and unknown duration never use fast path
+PASS: canceled search issues no provider requests
+PASS: recovery excludes previously failed and conflicting sources before ranking
+PASS: local-host and cross-origin guard
+PASS: corrupt index remains byte-for-byte unchanged
+PASS: full simulated job: first verified URL fails, deep rescue succeeds, final coverage 1/1
+PASS: foreign and wrong-duration MP3 are excluded from final membership
+PASS: actual WAV conversion, duration, title, cover, no overwrite, original SHA-256 unchanged
+PASS: actual FLAC conversion, duration, title, cover, no overwrite, original SHA-256 unchanged
+PASS: actual M4A conversion, duration, title, cover, no overwrite, original SHA-256 unchanged
+PASS: actual OPUS conversion, duration, title, cover, no overwrite, original SHA-256 unchanged
+PASS: actual OGG conversion, duration, title, cover, no overwrite, original SHA-256 unchanged
+PASS: actual AIFF conversion, duration, title, cover, no overwrite, original SHA-256 unchanged
+PASS: export API selection rejects traversal; real export worker and status succeed
+PASS: direct tag refresh preserves source URL, artwork, duration, unrelated files
+--- tests/browser_smoke_v36.py
+PASS: browser export panel, format and track selection, simulated progress and open-folder action
+PASS: frontend reinitialization restores an existing job without /api/start
+PASS: browser Chromium reale (HTML+CSS+JS, API simulate): apertura modale, avvio, lista Spotify immediata, stati, filtri, polling, progresso, sessionStorage, zero errori JS
+=== FINAL TEST BATTERY PASSED ===

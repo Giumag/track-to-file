@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a0d0b">
+  <title>Spotify → MP3</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3.7') }}">
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Spotify to MP3">
+        <span class="brand-mark">♫</span>
+        <span>Spotify → MP3</span>
+      </a>
+      <div class="top-actions">
+        <button id="openDownloadsTop" class="icon-button" title="Apri downloads">⌂</button>
+        <span id="systemStatus" class="system-pill"><i></i> Locale</span>
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="badge">WEB APP LOCALE</div>
+      <h1>Da Spotify agli MP3,<br><span>senza giri inutili.</span></h1>
+      <p class="lead">Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.</p>
+    </section>
+
+    <section class="card composer">
+      <div class="composer-label">
+        <label for="spotifyUrl">Link Spotify</label>
+        <span>Brano · Album · Playlist · Artista</span>
+      </div>
+
+      <div class="input-shell">
+        <span class="spotify-dot">●</span>
+        <input id="spotifyUrl" type="text" placeholder="Incolla qui il link Spotify…" autocomplete="off" spellcheck="false">
+        <button id="pasteBtn" class="input-action" type="button">Incolla</button>
+        <button id="clearUrlBtn" class="input-action compact hidden" type="button" aria-label="Cancella link">×</button>
+        <button id="startBtn" class="primary" type="button">Scarica</button>
+      </div>
+
+      <div id="previewCard" class="preview hidden">
+        <img id="previewImage" alt="Copertina Spotify">
+        <div class="preview-copy">
+          <span id="previewType" class="type-chip">Spotify</span>
+          <strong id="previewTitle">Contenuto Spotify</strong>
+          <small>Sceglierai destinazione e struttura prima del download.</small>
+        </div>
+        <span class="preview-ok">✓</span>
+      </div>
+
+      <details class="advanced">
+        <summary>Opzioni avanzate</summary>
+        <div class="advanced-grid">
+          <label class="field">
+            <span>Qualità MP3</span>
+            <select id="bitrate">
+              <option value="auto" selected>Auto · consigliata</option>
+              <option value="128k">128 kbps</option>
+              <option value="192k">192 kbps</option>
+              <option value="256k">256 kbps</option>
+              <option value="320k">320 kbps</option>
+            </select>
+            <small>Valori più alti non migliorano una sorgente già compressa.</small>
+          </label>
+
+          <label class="toggle-row">
+            <input id="playlistNumbering" type="checkbox">
+            <span class="toggle"></span>
+            <span>
+              <strong>Ordine playlist per nome e tag</strong>
+              <small>Se attivo, usa 01, 02, 03… secondo la playlist e aggiorna numero traccia/album nei tag, mantenendo la copertina del brano.</small>
+            </span>
+          </label>
+
+          <label class="toggle-row">
+            <input id="refreshMetadata" type="checkbox">
+            <span class="toggle"></span>
+            <span>
+              <strong>Aggiorna metadata esistenti</strong>
+              <small>Aggiorna tag e, se disponibile, la copertina dei file con identità Spotify verificata. Non riscarica l’audio.</small>
+            </span>
+          </label>
+        </div>
+      </details>
+
+      <div id="errorBox" class="error hidden"></div>
+    </section>
+
+    <section id="jobPanel" class="card job-panel hidden">
+      <div class="status-head">
+        <div>
+          <div class="eyebrow">DOWNLOAD</div>
+          <h2 id="statusTitle">Preparazione…</h2>
+          <p id="statusSubtitle">Sto identificando il contenuto.</p>
+        </div>
+        <div id="spinner" class="spinner"></div>
+      </div>
+
+      <div class="stats">
+        <div class="stat">
+          <span id="mp3Count">0</span>
+          <small>MP3 pronti</small>
+        </div>
+        <div class="stat">
+          <span id="spotifyCount">—</span>
+          <small>Copertura Spotify</small>
+        </div>
+        <div class="stat">
+          <span id="elapsed">0:00</span>
+          <small>Tempo trascorso</small>
+        </div>
+        <div class="stat wide">
+          <span id="folderName">In preparazione…</span>
+          <small>Destinazione del download</small>
+        </div>
+      </div>
+
+      <div class="progress-track" role="progressbar" aria-label="Avanzamento dei brani completati" aria-valuemin="0" aria-valuemax="100" id="progressTrack"><div id="progressBar" class="progress-bar indeterminate"></div></div>
+
+      <div class="actions" id="runningActions">
+        <button id="cancelBtn" class="danger-soft">Annulla download</button>
+      </div>
+
+      <div class="actions hidden" id="doneActions">
+        <button id="openFolderBtn" class="primary">Apri cartella</button>
+        <button id="retryMissingBtn" class="secondary hidden">Riprova mancanti</button>
+        <a id="zipBtn" class="secondary button-link" href="#">Crea ZIP su richiesta</a>
+        <button id="exportToggle" class="secondary" type="button" aria-expanded="false" aria-controls="exportPanel">Salva in altri formati</button>
+        <button id="newDownloadBtn" class="secondary">Nuovo download</button>
+        <button id="clearBtn" class="ghost danger-text">Elimina MP3 di questo download</button>
+      </div>
+
+      <section id="exportPanel" class="export-panel hidden" aria-labelledby="exportHeading">
+        <div class="eyebrow">ESPORTAZIONE LOCALE</div>
+        <h3 id="exportHeading">Salva in un altro formato audio</h3>
+        <p class="export-intro">Scegli una traccia o tutti gli MP3 disponibili. L'app crea una sottocartella separata nella destinazione del download, senza riscaricare nulla e senza modificare gli originali.</p>
+        <div class="export-controls">
+          <label for="exportFormat">Formato
+            <select id="exportFormat">
+              <option value="wav">WAV · PCM 16 bit</option>
+              <option value="flac">FLAC · compressione senza perdita ulteriore</option>
+              <option value="m4a">M4A · AAC 256 kb/s</option>
+              <option value="opus">Opus · 160 kb/s</option>
+              <option value="ogg">OGG · Vorbis</option>
+              <option value="aiff">AIFF · PCM 16 bit</option>
+            </select>
+          </label>
+          <label for="exportTrack">Tracce
+            <select id="exportTrack"><option value="">Tutte le tracce disponibili</option></select>
+          </label>
+        </div>
+        <p class="export-hint" id="exportHint">WAV non compresso, utile per editing audio. Partendo da MP3 non si recupera la qualità originale.</p>
+        <div class="actions">
+          <button id="exportStart" type="button" class="primary">Esporta audio</button>
+          <button id="exportOpen" type="button" class="secondary hidden">Apri cartella esportata</button>
+        </div>
+        <p id="exportStatus" role="status" aria-live="polite"></p>
+        <progress id="exportProgress" class="hidden" value="0" max="1" aria-label="Avanzamento esportazione"></progress>
+        <pre id="exportErrors" class="export-errors hidden"></pre>
+      </section>
+
+      <p class="zip-note hidden" id="zipNote">Lo ZIP viene creato temporaneamente solo quando premi il pulsante. Non rimane alcun doppione nella destinazione scelta.</p>
+
+      <section class="files-wrap">
+        <div class="section-title">
+          <div>
+            <div class="eyebrow">TRACCE</div>
+            <h3>Tracce Spotify</h3>
+            <p class="tracks-summary" id="trackSummary" aria-live="polite">L’elenco apparirà dopo la lettura di Spotify.</p>
+          </div>
+          <span id="metadataHint" class="hint">Tag ID3 incorporati negli MP3</span>
+        </div>
+
+        <div class="track-filters hidden" id="trackFilters" role="group" aria-label="Filtra tracce">
+          <button type="button" class="filter-chip active" data-track-filter="all" aria-pressed="true">Tutte</button>
+          <button type="button" class="filter-chip" data-track-filter="pending" aria-pressed="false">Da completare</button>
+          <button type="button" class="filter-chip" data-track-filter="ready" aria-pressed="false">MP3 pronti</button>
+        </div>
+        <div class="table-shell" role="region" aria-label="Elenco delle tracce" tabindex="0">
+          <table class="tracks-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Titolo</th>
+                <th>Artista</th>
+                <th>Album</th>
+                <th>Durata</th>
+                <th>Stato</th>
+                <th>File</th>
+              </tr>
+            </thead>
+            <tbody id="filesBody">
+              <tr class="empty-row"><td colspan="7">Sto preparando l’elenco delle tracce Spotify…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <details class="logs-wrap">
+        <summary>Log tecnico</summary>
+        <pre id="logs">In attesa…</pre>
+      </details>
+    </section>
+
+    <section class="library-section">
+      <div class="section-title library-title">
+        <div>
+          <div class="eyebrow">LIBRERIA LOCALE</div>
+          <h2>Download recenti</h2>
+        </div>
+        <button id="refreshLibraryBtn" class="ghost small">Aggiorna</button>
+      </div>
+      <div id="libraryGrid" class="library-grid">
+        <div class="library-empty">Nessun download disponibile.</div>
+      </div>
+    </section>
+
+    <footer>
+      <span id="footerText">Tutto gira in locale, su <code>127.0.0.1</code>. Dentro <code>downloads</code> restano soltanto cartelle musicali e MP3.</span>
+    </footer>
+  </main>
+
+
+  <div id="downloadModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="downloadModalTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <div class="eyebrow">PRIMA DI SCARICARE</div>
+          <h2 id="downloadModalTitle">Dove e come vuoi salvare gli MP3?</h2>
+          <p>La scelta vale per questo download. Lo stesso link, con la stessa struttura e destinazione, riutilizza i file già presenti.</p>
+        </div>
+        <button id="downloadModalClose" class="modal-close" type="button" aria-label="Chiudi">×</button>
+      </div>
+
+      <section class="modal-section">
+        <div class="modal-section-title">
+          <div>
+            <span class="step-number">1</span>
+            <strong>Destinazione base</strong>
+          </div>
+          <small>Predefinita: cartella <code>downloads</code> dell’app</small>
+        </div>
+        <div class="destination-shell">
+          <input id="destinationPath" type="text" spellcheck="false" autocomplete="off" aria-label="Cartella di destinazione">
+          <button id="browseDestinationBtn" class="secondary" type="button">Scegli cartella…</button>
+          <button id="resetDestinationBtn" class="ghost" type="button">Usa Downloads</button>
+        </div>
+        <small class="destination-help">Puoi usare il selettore del sistema oppure incollare un percorso assoluto. La cartella viene creata se non esiste.</small>
+        <div class="destination-status" id="destinationStatus">Destinazione predefinita dell’app</div>
+      </section>
+
+      <section class="modal-section">
+        <div class="modal-section-title">
+          <div>
+            <span class="step-number">2</span>
+            <strong>Struttura delle cartelle</strong>
+          </div>
+          <small>Vedi subito un esempio reale sotto</small>
+        </div>
+
+        <div class="layout-grid" id="layoutGrid">
+          <label class="layout-card">
+            <input type="radio" name="outputLayout" value="content" checked>
+            <span class="layout-radio"></span>
+            <span class="layout-copy">
+              <strong>Cartella del contenuto <em>Consigliata</em></strong>
+              <small>Playlist, album o brano restano separati e facili da riaprire.</small>
+            </span>
+          </label>
+
+          <label class="layout-card">
+            <input type="radio" name="outputLayout" value="flat">
+            <span class="layout-radio"></span>
+            <span class="layout-copy">
+              <strong>File direttamente</strong>
+              <small>Nessuna sottocartella: gli MP3 finiscono liberi nella destinazione scelta.</small>
+            </span>
+          </label>
+
+          <label class="layout-card">
+            <input type="radio" name="outputLayout" value="album">
+            <span class="layout-radio"></span>
+            <span class="layout-copy">
+              <strong>Album</strong>
+              <small>Crea una cartella per l’album di ogni brano.</small>
+            </span>
+          </label>
+
+          <label class="layout-card">
+            <input type="radio" name="outputLayout" value="artist">
+            <span class="layout-radio"></span>
+            <span class="layout-copy">
+              <strong>Artista</strong>
+              <small>Raggruppa i brani direttamente sotto il nome dell’artista.</small>
+            </span>
+          </label>
+
+          <label class="layout-card">
+            <input type="radio" name="outputLayout" value="artist_album">
+            <span class="layout-radio"></span>
+            <span class="layout-copy">
+              <strong>Artista / Album</strong>
+              <small>Struttura da libreria musicale classica, ordinata per artista e album.</small>
+            </span>
+          </label>
+
+          <label class="layout-card">
+            <input type="radio" name="outputLayout" value="content_artist_album">
+            <span class="layout-radio"></span>
+            <span class="layout-copy">
+              <strong>Contenuto / Artista / Album</strong>
+              <small>Ideale per playlist: mantiene il contenitore e organizza anche ciò che c’è dentro.</small>
+            </span>
+          </label>
+        </div>
+
+        <div class="layout-preview-box">
+          <div class="layout-preview-head">
+            <span>ANTEPRIMA STRUTTURA</span>
+            <span id="layoutPreviewBadge" class="type-chip">Cartella contenuto</span>
+          </div>
+          <pre id="layoutTree" class="layout-tree">downloads/
+└── Nome contenuto/
+    └── 02 Nome canzone.mp3</pre>
+          <div id="layoutWarning" class="layout-warning hidden"></div>
+        </div>
+      </section>
+
+      <section class="filename-rule">
+        <div class="filename-icon">♪</div>
+        <div>
+          <strong>Nomi file automatici</strong>
+          <p id="filenameRuleText">Non devi scegliere il numero disco: per un album con un solo disco l’app usa <code>01 Nome canzone.mp3</code>, <code>02 Nome canzone.mp3</code>, ecc. Solo quando i metadata indicano più dischi usa <code>1-01</code>, <code>2-01</code>, ecc.</p>
+        </div>
+      </section>
+
+      <div id="modalError" class="error hidden"></div>
+
+      <div class="modal-actions">
+        <button id="cancelModalBtn" class="ghost" type="button">Annulla</button>
+        <button id="confirmDownloadBtn" class="primary" type="button">Avvia download</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="{{ url_for('static', filename='app.js', v='3.7') }}"></script>
+</body>
+</html>

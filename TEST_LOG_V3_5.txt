@@ -1,0 +1,47 @@
+Spotify -> MP3 Web App v3.5 - TEST LOG
+Data: 2026-10-15
+
+== Python compile ==
+PASS: python3 -m py_compile
+
+== Matching regression tests ==
+PASS: v3.5 strict title/artist/version/duration matching tests
+
+== Backend/helper regression tests ==
+PASS: v3.5 helper/index/layout/naming/picker/manifest/resolver tests
+
+== Frontend static regression tests ==
+PASS: frontend static checks (54 unique IDs, 53 JS DOM refs, 6 layouts)
+
+== JavaScript syntax ==
+PASS: node --check static/app.js
+
+== macOS shell syntax ==
+PASS: bash -n START.command
+PASS: bash -n REPAIR.command
+
+== Stable files vs v3.4.1 ==
+PASS: requirements.txt unchanged
+PASS: bootstrap.py unchanged
+PASS: START.bat unchanged
+PASS: REPAIR.bat unchanged
+PASS: START.command unchanged
+PASS: REPAIR.command unchanged
+
+== Search architecture invariants ==
+PASS: old broad --search-query not present in runtime commands
+PASS: up to five validated source candidates
+PASS: transient provider search retry enabled
+PASS: numbered-playlist matching keeps original Spotify album until post-match tagging
+
+== Safety: package user-data areas ==
+PASS: downloads contains no user files
+PASS: .runtime contains no index/user files
+
+== Version consistency ==
+PASS: VERSION/README/CHANGELOG = 3.5
+
+== External/runtime scope ==
+NOT RUN: real Spotify/YouTube/Piped/SoundCloud/Bandcamp network download in this sandbox.
+NOT RUN: real Windows 10/11 or macOS GUI/end-to-end test.
+NOT RUN: fresh spotDL runtime import; spotDL is not installed globally in this execution environment.

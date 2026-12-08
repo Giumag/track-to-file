@@ -84,7 +84,8 @@ jobs:
           python -m pip install --dry-run --ignore-installed --only-binary=:all: --index-url https://pypi.org/simple --report audit-output/pip-report.json -r requirements.txt
           python tools/dependency_inventory.py audit-output/pip-report.json audit-output
       - name: Verify selected artifact hashes without installing packages
-        run: python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d "$RUNNER_TEMP/ttf-wheels"
+        run: |
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r audit-output/candidate-requirements.txt -d "$RUNNER_TEMP/ttf-wheels"
       - name: Audit exact versions against PyPI advisory database
         run: |
           python -m pip install --only-binary=:all: --index-url https://pypi.org/simple pip-audit==2.10.1

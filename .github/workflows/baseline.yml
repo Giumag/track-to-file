@@ -38,6 +38,7 @@ jobs:
         run: |
           python -m compileall -q app.py audio_export.py bootstrap.py track_matcher.py tests
           node --check static/app.js
+          node --check desktop/main.cjs
           bash -n START.command REPAIR.command
       - name: Original tests and new local security checks
         run: |
@@ -54,11 +55,27 @@ jobs:
           cd "$RUNNER_TEMP/ttf-electron"
           curl --fail --location --retry 2 -O "$base/$asset"
           curl --fail --location --retry 2 -O "$base/SHASUMS256.txt"
-          grep -F "  $asset" SHASUMS256.txt | sha256sum -c -
+          # Accept text/binary checksum notation; require one exact asset entry.
+          awk -v asset="$asset" '
+            { sub(/\r$/, "") }
+            $2 == asset || $2 == "*" asset {
+              count++
+              if (NF != 2 || length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/) exit 1
+              print $1 "  " asset
+            }
+            END { if (count != 1) exit 1 }
+          ' SHASUMS256.txt | sha256sum --strict -c -
           unzip -q "$asset"
           cd "$GITHUB_WORKSPACE"
           export TTF_PYTHON="$(command -v python)"
+          export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-smoke.png"
           timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: desktop-smoke-linux-x64
+          path: ${{ runner.temp }}/ttf-electron-smoke.png
+          if-no-files-found: error
+          retention-days: 7
   native-instance-lock:
     strategy:
       fail-fast: false

@@ -103,6 +103,9 @@ app.whenReady().then(async () => {
     }))()`);
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed');
+    if (process.env.TTF_SMOKE_SCREENSHOT) {
+      fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, (await win.webContents.capturePage()).toPNG());
+    }
     await stop();
     if (worker.exitCode !== 0) throw Error('Worker did not exit cleanly');
     console.log('PASS: real Electron window, authenticated UI, offline gate, sandboxed renderer, worker EOF');

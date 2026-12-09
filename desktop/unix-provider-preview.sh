@@ -38,9 +38,9 @@ fi
 # The Python archive has already passed upstream release-attestation verification.
 tar -xzf "$archive" -C "$resources"
 python="$resources/python/bin/python3"
-"$python" -E -s -c 'import sys; assert sys.version_info[:3] == (3, 13, 18); print(sys.version); print(sys.executable)' | tee "$work/evidence/python.log"
-"$python" -E -s -m pip --isolated install --no-index --only-binary=:all: --find-links "$wheels" --require-hashes -r "$lock"
-"$python" -E -s -m pip check
+"$python" -E -s -B -c 'import sys; assert sys.version_info[:3] == (3, 13, 18); print(sys.version); print(sys.executable)' | tee "$work/evidence/python.log"
+"$python" -E -s -B -m pip --isolated install --no-index --only-binary=:all: --find-links "$wheels" --require-hashes -r "$lock"
+"$python" -E -s -B -m pip check
 # Reuse the signed-source audio recipe on this native host.
 bash "$source_root/desktop/build-audio-ffmpeg.sh" "$work/audio" 2>&1 | tee "$work/evidence/audio-build.log"
 (cd "$work/audio" && shasum -a 256 -c evidence/binary-sha256.txt)
@@ -79,11 +79,11 @@ else
 fi
 python="$resources/python/bin/python3"
 unset PYTHONHOME PYTHONPATH PYTHONUSERBASE PYTHONSTARTUP PYTHONINSPECT TTF_PYTHON
-export PYTHONNOUSERSITE=1
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 export PATH="$resources/ffmpeg:/usr/bin:/bin"
-"$python" -E -s "$resources/app/tests/spotdl_runtime_m2.py" | tee "$work/evidence/catalog.log"
-"$python" -E -s "$resources/app/tests/spotdl_runtime_m2.py" --audio-contract | tee "$work/evidence/audio-contract.log"
-"$python" -E -s "$resources/app/preview-formats.py" | tee "$work/evidence/formats.log"
+"$python" -E -s -B "$resources/app/tests/spotdl_runtime_m2.py" | tee "$work/evidence/catalog.log"
+"$python" -E -s -B "$resources/app/tests/spotdl_runtime_m2.py" --audio-contract | tee "$work/evidence/audio-contract.log"
+"$python" -E -s -B "$resources/app/preview-formats.py" | tee "$work/evidence/formats.log"
 export TTF_SMOKE_PROFILE="$work/profile"
 mkdir "$TTF_SMOKE_PROFILE"
 export TTF_SMOKE_SCREENSHOT="$work/evidence/window.png"
@@ -110,6 +110,8 @@ mkdir "$work/installed-profile"
 export TTF_SMOKE_PROFILE="$work/installed-profile"
 export TTF_SMOKE_SCREENSHOT="$work/evidence/installed-window.png"
 if [[ $platform == darwin ]]; then
+    # Ensure the runtime and GUI smoke have not changed signed resources.
+    codesign --verify --deep --strict --verbose=4 "$bundle"
     # Copy from a read-only mounted DMG as an ordinary user. This does not
     # validate Gatekeeper/notarization or interactive drag-and-drop.
     mkdir "$work/dmg-content" "$work/dmg-mount" "$work/installed"
@@ -125,7 +127,7 @@ if [[ $platform == darwin ]]; then
     hdiutil detach "$work/dmg-mount" >> "$work/evidence/dmg-mount.log"
     trap - EXIT
     bundle="$work/installed/Track to File.app"
-    codesign --verify --deep --strict "$bundle"
+    codesign --verify --deep --strict --verbose=4 "$bundle"
     resources="$bundle/Contents/Resources"
     launcher="$bundle/Contents/MacOS/Electron"
 else
@@ -177,8 +179,8 @@ DESKTOP
     launcher="$command"
 fi
 export PATH="$resources/ffmpeg:/usr/bin:/bin"
-"$resources/python/bin/python3" -E -s "$resources/app/tests/spotdl_runtime_m2.py" 2>&1 | tee "$work/evidence/installed-catalog.log"
-"$resources/python/bin/python3" -E -s "$resources/app/tests/spotdl_runtime_m2.py" --audio-contract 2>&1 | tee "$work/evidence/installed-audio.log"
+"$resources/python/bin/python3" -E -s -B "$resources/app/tests/spotdl_runtime_m2.py" 2>&1 | tee "$work/evidence/installed-catalog.log"
+"$resources/python/bin/python3" -E -s -B "$resources/app/tests/spotdl_runtime_m2.py" --audio-contract 2>&1 | tee "$work/evidence/installed-audio.log"
 if [[ $platform == linux ]]; then
     xvfb-run -a "$launcher" --smoke --smoke-persistent-profile 2>&1 | tee "$work/evidence/installed-window.log"
 else
@@ -192,6 +194,7 @@ if [[ $platform == linux ]]; then
     trap - EXIT
     [[ ! -e "$command" && ! -e "$prefix/electron" ]]
 else
+    codesign --verify --deep --strict --verbose=4 "$bundle"
     rm -rf -- "$work/installed/Track to File.app"
     [[ ! -e "$bundle" ]]
 fi

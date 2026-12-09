@@ -113,6 +113,7 @@ function start() {
   if (packagedUnix) {
     for (const key of ['PYTHONHOME', 'PYTHONPATH', 'PYTHONUSERBASE', 'PYTHONSTARTUP', 'PYTHONINSPECT']) delete env[key];
     env.PYTHONNOUSERSITE = '1';
+    env.PYTHONDONTWRITEBYTECODE = '1';
   }
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
   if (catalogSmoke) {

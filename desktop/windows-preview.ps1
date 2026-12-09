@@ -1,8 +1,9 @@
 # Internal Windows x64 assembly experiment. Never upload the assembled binaries.
-param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot, [string]$ProviderCandidateRoot)
+param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot, [string]$ProviderCandidateRoot, [switch]$LocalProviderTrial)
 $ErrorActionPreference = 'Stop'
 # The provider experiment remains internal and must use the source-built audio candidate.
-if ($ProviderCandidateRoot -and -not $AudioCandidateRoot) { throw 'Provider preview requires verified source-built FFmpeg' }
+if ($LocalProviderTrial -and ($env:GITHUB_ACTIONS -eq 'true' -or -not $ProviderCandidateRoot -or $AudioCandidateRoot)) { throw 'Local provider trial requires a personal non-CI build with the pinned upstream FFmpeg archive' }
+if ($ProviderCandidateRoot -and -not $AudioCandidateRoot -and -not $LocalProviderTrial) { throw 'Provider preview requires verified source-built FFmpeg' }
 if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
 if (Test-Path -LiteralPath $BuildRoot) { throw 'Build directory must not exist' }
 $source = Split-Path $PSScriptRoot -Parent
@@ -112,6 +113,10 @@ if ($AudioCandidateRoot) {
     $ffroot = @(Get-ChildItem (Join-Path $downloads.FullName 'ffmpeg') -Directory)
     if ($ffroot.Count -ne 1) { throw 'Unexpected FFmpeg archive layout' }
     Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName 'bin/ffmpeg.exe') -Destination $ff
+    if ($LocalProviderTrial) {
+        Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName 'bin/ffprobe.exe') -Destination $ff
+        Write-Host 'Personal-use trial only: pinned upstream FFmpeg; do not redistribute.'
+    }
     foreach ($notice in @('LICENSE', 'README.txt')) {
         Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination $ff
         Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination (Join-Path $build.FullName "ffmpeg-$notice")
@@ -145,7 +150,7 @@ if ($ProviderCandidateRoot) {
 }
 & (Join-Path $ff 'ffmpeg.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed' }
-if ($AudioCandidateRoot) {
+if ($AudioCandidateRoot -or $LocalProviderTrial) {
     & (Join-Path $ff 'ffprobe.exe') -version
     if ($LASTEXITCODE -ne 0) { throw 'Bundled ffprobe failed' }
 }

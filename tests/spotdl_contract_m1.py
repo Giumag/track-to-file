@@ -26,6 +26,15 @@ with tempfile.TemporaryDirectory(prefix="ttf-contract-") as temp:
         from spotdl.utils.arguments import parse_arguments
 
         assert version("spotdl") == os.environ["SPOTDL_CANDIDATE"]
+        import spotapi
+        from SpotipyFree import Spotify as FreeSpotify
+        from spotdl.utils import spotify as spotify_backend
+
+        assert version("spotipyfree") == "1.9.15"
+        assert version("spotapi") == "1.2.8"
+        assert spotify_backend.FreeSpotify is FreeSpotify
+        assert spotapi.__file__
+        print("PASS: real spotDL / SpotipyFree / SpotAPI pinned dependency imports (no client initialized)")
         url = "https://open.spotify.com/track/FIXTURE123"
         manifest = root / "fixture.spotdl"
         errors = root / "errors.txt"

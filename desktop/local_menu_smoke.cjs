@@ -57,13 +57,13 @@ module.exports = function createLocalMenuSmoke() {
     const click = item => item.click(item, win, {});
     for (const [selection, authorization] of [[[canceled], []], [[selected, canceled], []], [[selected, destination], [0]]]) {
       picks = selection; approvals = authorization;
-      click(format('WAV'));
-      await until(() => !busy());
+      await win.webContents.executeJavaScript("document.getElementById('convert').click()");
+      await until(async () => !busy() && await win.webContents.executeJavaScript("document.getElementById('status').textContent === 'Selection canceled.'"));
       assert.equal(picks.length + approvals.length, 0);
       assert.equal((await request()).status, 'idle');
       assert.deepEqual(fs.readdirSync(output), []);
     }
-    console.log('PASS: native menu file/destination/authorization cancellation (dialog results stubbed)');
+    console.log('PASS: local preview button and IPC file/destination/authorization cancellation (dialog results stubbed)');
     picks = [selected, destination]; approvals = [1];
     click(format('FLAC'));
     await until(async () => (await request()).status === 'running');

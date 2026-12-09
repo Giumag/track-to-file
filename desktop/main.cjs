@@ -26,6 +26,7 @@ const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile'
 if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
 const localExport = localMenuSmoke || profileSmoke || (!smoke && (packagedWindows || process.argv.includes('--local-export')));
 const persistentProfile = localExport && (!smoke || profileSmoke);
+const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
 const localToken = randomBytes(32).toString('hex');
@@ -129,30 +130,32 @@ function installLocalMenu(origin) {
     return data;
   };
   const convert = async format => {
-    if (localBusy || stopping) return;
+    if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
       const files = await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
-      if (files.canceled || stopping) return;
+      if (files.canceled || stopping) return 'canceled';
       const destination = await localDialogs.showOpenDialog(win, { properties: ['openDirectory'] });
-      if (destination.canceled || stopping) return;
+      if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Convert'], defaultId: 0, cancelId: 0,
         message: `Convert ${files.filePaths.length} authorized MP3 file(s) to ${format.toUpperCase()}?`,
         detail: 'Only use audio you own or have permission to convert. Originals remain unchanged. Output: ' + destination.filePaths[0] });
-      if (confirmation.response !== 1 || stopping) return;
+      if (confirmation.response !== 1 || stopping) return 'canceled';
       await request('', { files: files.filePaths, destination: destination.filePaths[0], format });
       let state;
       do {
         state = await request();
-        if (stopping || win.isDestroyed()) return;
+        if (stopping || win.isDestroyed()) return 'canceled';
         win.setProgressBar(state.completed / state.total);
         win.setTitle(`Track to File — ${state.completed}/${state.total} ${format.toUpperCase()}`);
         if (state.status === 'running') await new Promise(resolve => setTimeout(resolve, 250));
       } while (state.status === 'running');
       await localDialogs.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
         message: `Export ${state.status}: ${state.completed}/${state.total}`, detail: [state.folder, ...state.errors].join('\n') });
+      return state.status;
     } catch (error) {
       if (!stopping && !win.isDestroyed()) localDialogs.showErrorBox('Local export', error.message);
+      return 'error';
     } finally {
       localBusy = false;
       if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — offline prototype'); }
@@ -172,7 +175,7 @@ function installLocalMenu(origin) {
   win.on('close', event => {
     if (!stopping && !confirmClose()) event.preventDefault();
   });
-  return request;
+  return { request, convert };
 }
 
 function confirmClose() {
@@ -244,25 +247,33 @@ app.whenReady().then(async () => {
   win.webContents.on('will-attach-webview', event => event.preventDefault());
   win.on('page-title-updated', event => event.preventDefault());
   const firstPaint = smoke ? new Promise(resolve => win.once('ready-to-show', resolve)) : Promise.resolve();
-  await win.loadURL(origin + '/');
+  const screenUrl = origin + (localScreen ? '/static/local-preview.html' : '/');
+  await win.loadURL(screenUrl);
   await firstPaint;
+  if (localMenuSmoke) {
+    localSmokeFixture = require('./local_menu_smoke.cjs')();
+    localDialogs = localSmokeFixture.dialogs;
+  }
+  const localActions = localExport ? installLocalMenu(origin) : null;
+  if (localScreen) ipcMain.handle('ttf:convert-local', (event, ...args) => {
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame.url !== screenUrl || args.length !== 1 ||
+        !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(args[0]))
+      throw Error('Untrusted local export request');
+    return localActions.convert(args[0]);
+  });
   win.show();
   if (packagedWindows && smoke) {
     console.log('PREVIEW_METRICS ' + JSON.stringify({ startupMs: Date.now() - launchStarted,
       electronMainRssBytes: process.memoryUsage().rss,
       electronWorkingSetKiB: app.getAppMetrics().reduce((sum, item) => sum + item.memory.workingSetSize, 0) }));
   }
-  if (localMenuSmoke) {
-    localSmokeFixture = require('./local_menu_smoke.cjs')();
-    localDialogs = localSmokeFixture.dialogs;
-  }
-  const localRequest = localExport ? installLocalMenu(origin) : null;
   if (smoke) {
     const unauthenticated = await fetch(origin + '/api/system');
     if (unauthenticated.status !== 403) throw Error('Unauthenticated request was accepted');
     const before = blockedRequests;
     const result = await win.webContents.executeJavaScript(`(async () => ({
-      ui: !!document.querySelector('#spotifyUrl') && !!document.querySelector('#startBtn'),
+      ui: ${localScreen} ? !!document.querySelector('#convert') && !document.querySelector('#spotifyUrl') : !!document.querySelector('#spotifyUrl') && !!document.querySelector('#startBtn'),
       node: typeof require, system: (await fetch('/api/system')).status,
       blocked: (await fetch('/api/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).status,
       external: await fetch('http://127.0.0.1:' + (location.port === '49152' ? '49153' : '49152') + '/').then(() => false, () => true)
@@ -276,14 +287,6 @@ app.whenReady().then(async () => {
       if (path.normalize(system.downloads) !== expected || !fs.statSync(expected).isDirectory())
         throw Error('Persistent profile not used by worker');
       console.log('PASS: worker uses persistent test profile');
-    }
-    if (localMenuSmoke) {
-      const blocked = await win.webContents.executeJavaScript("fetch('/api/local-export', {headers:{'X-Track-To-File-Local-Export':'fake'}}).then(r => r.status)");
-      if (blocked !== 403) throw Error('Renderer reached parent-only export API');
-      await localSmokeFixture.run(win, Menu.getApplicationMenu(), localRequest, () => localBusy);
-      smokeComplete = true;
-      win.close();
-      return;
     }
     if (crashSmoke) {
       crashRequested = true;
@@ -304,6 +307,16 @@ app.whenReady().then(async () => {
       }
       fs.writeFileSync(process.env.TTF_SMOKE_SCREENSHOT, image.toPNG());
       console.log('PASS: non-empty Electron screenshot');
+    }
+    if (localMenuSmoke) {
+      const blocked = await win.webContents.executeJavaScript("fetch('/api/local-export', {headers:{'X-Track-To-File-Local-Export':'fake'}}).then(r => r.status)");
+      if (blocked !== 403) throw Error('Renderer reached parent-only export API');
+      const invalid = await win.webContents.executeJavaScript("window.trackToFileLocal.convert('invalid').then(() => false, () => true)");
+      if (!invalid) throw Error('Invalid format accepted by local IPC');
+      await localSmokeFixture.run(win, Menu.getApplicationMenu(), localActions.request, () => localBusy);
+      smokeComplete = true;
+      win.close();
+      return;
     }
     if (exportSmoke) {
       await win.webContents.executeJavaScript(`(async () => {

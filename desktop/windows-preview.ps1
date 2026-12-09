@@ -65,6 +65,7 @@ New-Item -ItemType Directory -Path $ff | Out-Null
 Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName 'bin/ffmpeg.exe') -Destination $ff
 foreach ($notice in @('LICENSE', 'README.txt')) {
     Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination $ff
+    Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination (Join-Path $build.FullName "ffmpeg-$notice")
 }
 foreach ($file in @('app.py','audio_export.py','track_matcher.py','user_state.py','instance_lock.py','provider_environment.py','spotify_links.py','VERSION','LICENSE','THIRD_PARTY_NOTICES.md','static','templates')) {
     Copy-Item -LiteralPath (Join-Path $source $file) -Destination $app.FullName -Recurse
@@ -88,7 +89,7 @@ $exe = Join-Path $package 'Track to File.exe'
 $env:TTF_SMOKE_SCREENSHOT = Join-Path $build.FullName 'window.png'
 foreach ($mode in @('window', 'local-menu')) {
     $launchArgs = @('--smoke')
-    if ($mode -eq 'local-menu') { $launchArgs += '--smoke-local-menu'; $env:TTF_SMOKE_SCREENSHOT = '' }
+    if ($mode -eq 'local-menu') { $launchArgs += '--smoke-local-menu'; $env:TTF_SMOKE_SCREENSHOT = Join-Path $build.FullName 'local-window.png' }
     $stdout = Join-Path $build.FullName "$mode.log"
     $stderr = Join-Path $build.FullName "$mode-stderr.log"
     $proc = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $build.FullName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
@@ -98,7 +99,9 @@ foreach ($mode in @('window', 'local-menu')) {
     $marker = if ($mode -eq 'window') { 'PASS: real Electron window, worker EOF and temporary cleanup on window close' } else { 'PASS: native local menu accepted export drained on close; retained outputs and original hashes verified' }
     if (-not (Select-String -LiteralPath $stdout -SimpleMatch $marker -Quiet)) { throw "Missing assertion: $mode" }
 }
-if (-not (Test-Path -LiteralPath (Join-Path $build.FullName 'window.png'))) { throw 'Missing screenshot' }
+foreach ($shot in @('window.png', 'local-window.png')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $build.FullName $shot))) { throw "Missing screenshot: $shot" }
+}
 $size = (Get-ChildItem -LiteralPath $package -Recurse -File | Measure-Object -Property Length -Sum).Sum
 $componentTotal = 0
 foreach ($name in @('app', 'python', 'ffmpeg')) {

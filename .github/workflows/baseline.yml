@@ -40,6 +40,7 @@ jobs:
           node --check static/app.js
           node --check desktop/main.cjs
           node --check desktop/preload.cjs
+          node --check static/local-preview.js
           node --check desktop/local_menu_smoke.cjs
           bash -n START.command REPAIR.command
       - name: Original tests and new local security checks
@@ -269,6 +270,9 @@ jobs:
           path: |
             ${{ runner.temp }}/ttf-preview.log
             ${{ runner.temp }}/ttf preview experiment/window.png
+            ${{ runner.temp }}/ttf preview experiment/local-window.png
+            ${{ runner.temp }}/ttf preview experiment/ffmpeg-README.txt
+            ${{ runner.temp }}/ttf preview experiment/ffmpeg-LICENSE
             ${{ runner.temp }}/ttf preview experiment/window.log
             ${{ runner.temp }}/ttf preview experiment/window-stderr.log
             ${{ runner.temp }}/ttf preview experiment/local-menu.log

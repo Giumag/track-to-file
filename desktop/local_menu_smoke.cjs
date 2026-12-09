@@ -7,7 +7,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-module.exports = function createLocalMenuSmoke() {
+module.exports = function createLocalMenuSmoke(language) {
+  const { localText } = require('../static/local-preview-i18n.js');
+  const t = key => localText(language, key);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-local-menu-'));
   const output = path.join(root, 'output');
   fs.mkdirSync(output);
@@ -36,7 +38,7 @@ module.exports = function createLocalMenuSmoke() {
       return { response: 0 };
     },
     showMessageBoxSync(_win, options) {
-      assert.deepEqual(options.buttons, ['Keep open', 'Finish and close']);
+      assert.deepEqual(options.buttons, [t('Keep open'), t('Finish and close')]);
       assert.ok(closes.length, 'Unexpected close prompt');
       return closes.shift();
     },
@@ -52,13 +54,16 @@ module.exports = function createLocalMenuSmoke() {
   };
   const count = (folder, suffix) => fs.readdirSync(folder).filter(name => name.endsWith(suffix)).length;
   return { dialogs, async run(win, menu, request, busy) {
-    const items = menu.items.find(item => item.label === 'File').submenu.items;
+    const items = menu.items.find(item => item.label === t('File')).submenu.items;
     const format = name => items[0].submenu.items.find(item => item.label === name);
     const click = item => item.click(item, win, {});
+    assert.equal(await win.webContents.executeJavaScript('document.documentElement.lang'), language);
+    assert.equal(await win.webContents.executeJavaScript("document.querySelector('h1').textContent"), language === 'it' ? 'Converti file audio' : 'Convert audio files');
+    assert.equal(items[1].label, t('Cancel export after current file'));
     for (const [selection, authorization] of [[[canceled], []], [[selected, canceled], []], [[selected, destination], [0]]]) {
       picks = selection; approvals = authorization;
       await win.webContents.executeJavaScript("document.getElementById('convert').click()");
-      await until(async () => !busy() && await win.webContents.executeJavaScript("document.getElementById('status').textContent === 'Canceled.'"));
+      await until(async () => !busy() && await win.webContents.executeJavaScript(`document.getElementById('status').textContent === ${JSON.stringify(t('Canceled.'))}`));
       assert.equal(picks.length + approvals.length, 0);
       assert.equal((await request()).status, 'idle');
       assert.deepEqual(fs.readdirSync(output), []);
@@ -77,7 +82,7 @@ module.exports = function createLocalMenuSmoke() {
     assert.equal(state.errors.length, 0);
     assert.ok(state.completed < files.length);
     assert.equal(count(state.folder, '.flac'), state.completed);
-    assert.match(finished, /^Export canceled:/);
+    assert.ok(finished.startsWith(t('Export canceled') + ':'));
     console.log('PASS: keep-open confirmation and native cancel at file boundary');
     picks = [selected, destination]; approvals = [1];
     click(format('WAV'));

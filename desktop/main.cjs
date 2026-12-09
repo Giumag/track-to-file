@@ -5,6 +5,9 @@ const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { localText } = require('../static/local-preview-i18n.js');
+let language = 'en';
+const t = (key, values) => localText(language, key, values);
 
 // Development-only desktop spike. No online provider runtime.
 const root = path.resolve(__dirname, '..');
@@ -137,9 +140,9 @@ function installLocalMenu(origin) {
       if (files.canceled || stopping) return 'canceled';
       const destination = await localDialogs.showOpenDialog(win, { properties: ['openDirectory'] });
       if (destination.canceled || stopping) return 'canceled';
-      const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: ['Cancel', 'Convert'], defaultId: 0, cancelId: 0,
-        message: `Convert ${files.filePaths.length} authorized MP3 file(s) to ${format.toUpperCase()}?`,
-        detail: 'Only use audio you own or have permission to convert. Originals remain unchanged. Output: ' + destination.filePaths[0] });
+      const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
+        message: t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
+        detail: t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
       await request('', { files: files.filePaths, destination: destination.filePaths[0], format });
       let state;
@@ -151,25 +154,25 @@ function installLocalMenu(origin) {
         if (state.status === 'running') await new Promise(resolve => setTimeout(resolve, 250));
       } while (state.status === 'running');
       await localDialogs.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
-        message: `Export ${state.status}: ${state.completed}/${state.total}`, detail: [state.folder, ...state.errors].join('\n') });
+        message: `${t(`Export ${state.status}`)}: ${state.completed}/${state.total}`, detail: [state.folder, ...state.errors].join('\n') });
       return state.status;
     } catch (error) {
-      if (!stopping && !win.isDestroyed()) localDialogs.showErrorBox('Local export', error.message);
+      if (!stopping && !win.isDestroyed()) localDialogs.showErrorBox(t('Local export'), error.message);
       return 'error';
     } finally {
       localBusy = false;
-      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — offline prototype'); }
+      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — ' + t('offline prototype')); }
     }
   };
   const formats = ['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
-    { label: 'File', submenu: [
-      { label: 'Convert local MP3s…', submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
-      { label: 'Cancel export after current file', click: async () => {
-        try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox('Local export', error.message); }
+    { label: t('File'), submenu: [
+      { label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
+      { label: t('Cancel export after current file'), click: async () => {
+        try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
       } },
-      { role: 'quit' },
+      { role: 'quit', label: t('Quit') },
     ] },
   ]));
   win.on('close', event => {
@@ -180,8 +183,8 @@ function installLocalMenu(origin) {
 
 function confirmClose() {
   if (!localExport || !localBusy || closeApproved || !win || win.isDestroyed()) return true;
-  closeApproved = localDialogs.showMessageBoxSync(win, { type: 'question', buttons: ['Keep open', 'Finish and close'], cancelId: 0, defaultId: 0,
-    message: 'Finish any accepted export before closing?' }) === 1;
+  closeApproved = localDialogs.showMessageBoxSync(win, { type: 'question', buttons: [t('Keep open'), t('Finish and close')], cancelId: 0, defaultId: 0,
+    message: t('Finish any accepted export before closing?') }) === 1;
   return closeApproved;
 }
 
@@ -202,6 +205,9 @@ app.on('before-quit', event => {
 });
 app.on('window-all-closed', () => app.quit());
 app.whenReady().then(async () => {
+  // Exercise Italian on Linux CI and English on Windows CI; normal launches follow the OS.
+  language = localMenuSmoke ? (process.platform === 'linux' ? 'it' : 'en')
+    : localExport && /^it(?:[-_]|$)/i.test(app.getLocale()) ? 'it' : 'en';
   const origin = await start();
   const trusted = url => { try { const parsed = new URL(url); return parsed.protocol === 'http:' && parsed.origin === origin; } catch { return false; } };
   const isolated = session.fromPartition('ttf-spike');
@@ -237,7 +243,7 @@ app.whenReady().then(async () => {
     } finally { pickerOpen = false; }
   });
   win = new BrowserWindow({ width: 1120, height: 800, minWidth: 720, minHeight: 520,
-    title: 'Track to File — offline prototype', show: false,
+    title: 'Track to File — ' + t('offline prototype'), show: false,
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, webviewTag: false, devTools: false } });
@@ -247,11 +253,11 @@ app.whenReady().then(async () => {
   win.webContents.on('will-attach-webview', event => event.preventDefault());
   win.on('page-title-updated', event => event.preventDefault());
   const firstPaint = smoke ? new Promise(resolve => win.once('ready-to-show', resolve)) : Promise.resolve();
-  const screenUrl = origin + (localScreen ? '/static/local-preview.html' : '/');
+  const screenUrl = origin + (localScreen ? '/static/local-preview.html?lang=' + language : '/');
   await win.loadURL(screenUrl);
   await firstPaint;
   if (localMenuSmoke) {
-    localSmokeFixture = require('./local_menu_smoke.cjs')();
+    localSmokeFixture = require('./local_menu_smoke.cjs')(language);
     localDialogs = localSmokeFixture.dialogs;
   }
   const localActions = localExport ? installLocalMenu(origin) : null;

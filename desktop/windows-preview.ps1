@@ -76,6 +76,9 @@ if ($AudioCandidateRoot) {
     }
     Copy-Item -LiteralPath (Join-Path $evidence 'licenses') -Destination $ff -Recurse
     Copy-Item -LiteralPath (Join-Path $evidence 'ffmpeg-license.txt') -Destination $ff
+    # Verify actual installed notices, including legacy wheels without License-File metadata.
+    & $hostPython (Join-Path $PSScriptRoot 'windows-wheel-notices.py') (Join-Path $py 'site-packages') (Join-Path $build.FullName 'wheel-report.json') (Join-Path $build.FullName 'wheel-notices.json')
+    if ($LASTEXITCODE -ne 0) { throw 'Installed wheel license notice check failed' }
     # Retain exact audio sources plus the GPL-covered Mutagen source separately.
     $sourceKit = New-Item -ItemType Directory -Path (Join-Path $build.FullName 'source-kit')
     Copy-Item -LiteralPath (Join-Path $AudioCandidateRoot 'sources') -Destination (Join-Path $sourceKit.FullName 'audio') -Recurse
@@ -86,7 +89,8 @@ if ($AudioCandidateRoot) {
     Copy-Item -LiteralPath $mutagen -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $build.FullName 'wheel-report.json') -Destination $sourceKit.FullName
-    & git -C $source archive --format=zip "--output=$($sourceKit.FullName)/track-to-file-source.zip" HEAD
+    Copy-Item -LiteralPath (Join-Path $build.FullName 'wheel-notices.json') -Destination $sourceKit.FullName
+    & git -c core.autocrlf=false -c core.eol=lf -C $source archive --format=zip "--output=$($sourceKit.FullName)/track-to-file-source.zip" HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Application source snapshot failed' }
     $commit = & git -C $source rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source commit' }

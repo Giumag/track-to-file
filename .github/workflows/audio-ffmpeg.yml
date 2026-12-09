@@ -4,6 +4,7 @@ on:
     paths:
       - 'desktop/build-audio-ffmpeg.sh'
       - 'desktop/windows-preview.ps1'
+      - 'desktop/windows-wheel-notices.py'
       - 'desktop/windows-alpha.iss'
       - 'desktop/windows-alpha-smoke.ps1'
       - 'THIRD_PARTY_NOTICES.md'
@@ -94,6 +95,7 @@ jobs:
             ${{ runner.temp }}/ttf audio preview/local-menu.log
             ${{ runner.temp }}/ttf audio preview/local-menu-stderr.log
             ${{ runner.temp }}/ttf audio preview/wheel-report.json
+            ${{ runner.temp }}/ttf audio preview/wheel-notices.json
             ${{ runner.temp }}/ttf audio preview/Track-to-File-alpha-corresponding-sources.zip
             ${{ runner.temp }}/ttf-audio-ffmpeg/evidence/
             ${{ runner.temp }}/ttf-audio-ffmpeg/sources/

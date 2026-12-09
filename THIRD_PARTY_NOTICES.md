@@ -23,3 +23,18 @@ FFmpeg is a separate executable invoked by the application, not linked into Elec
 Sources: https://ffmpeg.org/legal.html ; https://pypi.org/project/mutagen/1.47.0/ ; https://github.com/electron/electron/tree/v45.6.1 ; https://www.python.org/downloads/release/python-31317/ .
 
 Still open: exact Electron/Chromium third-party source obligations, wheel license and provenance review, toolchain runtime notices, codec patent considerations, dependency vulnerability review, compiler version/license confirmation, and clean-machine manual test. Source-kit generation is a concrete compliance improvement, not legal clearance or public release authorization.
+
+### Electron's separate FFmpeg shared library
+
+The Electron 45.6.1 binary also includes its own FFmpeg DLL, distinct from the local conversion executable. Preserve the upstream DLL, MIT license and Chromium notices. Electron's release build arguments enable a shared FFmpeg component; the exact upstream revisions and Electron patches are documented at:
+
+- Electron release: https://github.com/electron/electron/releases/tag/v45.6.1
+- Electron dependency pins: https://github.com/electron/electron/blob/v45.6.1/DEPS
+- Chromium 156.0.8078.129 dependency pins: https://github.com/chromium/chromium/blob/156.0.8078.129/DEPS
+- Chromium FFmpeg base commit `9db86ce5b5b454dfc96c435f9f0723012980c37f`: https://chromium.googlesource.com/chromium/third_party/ffmpeg/+/9db86ce5b5b454dfc96c435f9f0723012980c37f
+- Electron patch set: https://github.com/electron/electron/tree/v45.6.1/patches/ffmpeg
+- Release build arguments: https://github.com/electron/electron/blob/v45.6.1/build/args/release.gn
+
+These pins identify the base source and patch set, not a verified complete corresponding-source archive for the DLL. Confirm source availability and build/replacement requirements before redistribution; do not claim that the separate audio executable's source kit covers this DLL.
+
+The wheel notice inventory now checks that every installed wheel in the pip report has a nonempty notice file and records its SHA-256. It does not certify license compatibility or security. Electron 45.6.2 (2026-12-08) has two documented functional fixes; the runtime remains at the previously tested 45.6.1 during this packaging checkpoint. Review before publishing. Release notes: https://releases.electronjs.org/release/v45.6.2 .

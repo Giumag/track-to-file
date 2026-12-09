@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, dialog, ipcMain, session, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, session, Menu, shell } = require('electron');
 const { spawn } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const fs = require('node:fs');
@@ -143,20 +143,26 @@ function installLocalMenu(origin) {
     if (!response.ok) throw Error(data.error || 'Export request failed');
     return data;
   };
-  const convert = async (format, catalog = null, bitrate = 'auto') => {
+  let lastCatalog = null;
+  let retryAvailable = false;
+  const convert = async (format, catalog = null, bitrate = 'auto', retry = false) => {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
       const online = catalog?.commons_urls;
-      const files = online ? null : await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
+      const files = online ? null : retry ? {filePaths: lastCatalog.files} : await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
       if (files?.canceled || stopping) return 'canceled';
-      const destination = await localDialogs.showOpenDialog(win, { properties: ['openDirectory'] });
+      const destination = retry ? {filePaths: [lastCatalog.destination]} : await localDialogs.showOpenDialog(win, { properties: ['openDirectory'] });
       if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
         message: online ? t('Acquire {count} CC0 MP3 file(s) from Commons and convert to {format}?', {count: online.length, format: format.toUpperCase()}) : t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
         detail: (format === 'mp3' ? t(bitrate === 'auto' ? (catalog ? 'MP3 Auto: no audio re-encoding; catalog tags updated.' : 'MP3 Auto: preserve the original bytes.') : 'MP3 re-encoding does not improve the source quality.') + (bitrate === 'auto' ? '' : ' ' + bitrate) + '\n' : '') + (catalog ? catalog.catalog_url + '\n' + t('Folder layout') + ': ' + t(catalog.layout) + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
-      await request('', { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, bitrate, ...(catalog || {}) });
+      const payload = { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, bitrate, ...(catalog || {}) };
+      await request('', payload);
+      if (catalog) lastCatalog = payload;
+      else lastCatalog = null;
+      retryAvailable = false;
       let state;
       do {
         state = await request();
@@ -167,6 +173,7 @@ function installLocalMenu(origin) {
       } while (state.status === 'running');
       await localDialogs.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
         message: `${t(`Export ${state.status}`)}: ${state.completed}/${state.total}`, detail: [state.folder, ...(state.reused ? [t('Reused verified files') + ': ' + state.reused] : []), ...state.errors].join('\n') });
+      retryAvailable = !!lastCatalog && state.status !== 'done';
       return state.status;
     } catch (error) {
       if (!stopping && !win.isDestroyed()) localDialogs.showErrorBox(t('Local export'), error.message);
@@ -190,7 +197,13 @@ function installLocalMenu(origin) {
   win.on('close', event => {
     if (!stopping && !confirmClose()) event.preventDefault();
   });
-  return { request, convert };
+  const retry = () => {
+    if (localBusy || stopping) return 'busy';
+    if (!lastCatalog || !retryAvailable) return 'unavailable';
+    const {files, destination, format, bitrate, ...catalog} = lastCatalog;
+    return convert(format, {...catalog, reuse: true}, bitrate, true);
+  };
+  return { request, convert, retry, canRetry: () => retryAvailable && !localBusy };
 }
 
 function confirmClose() {
@@ -296,6 +309,24 @@ app.whenReady().then(async () => {
       throw Error('Untrusted local export request');
     return localActions.convert(args[0], null, args[1]);
   });
+  if (previewCatalog) {
+    const trusted = event => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === screenUrl;
+    ipcMain.handle('ttf:export-library', async (event, ...args) => {
+      if (!trusted(event) || args.length) throw Error('Untrusted library request');
+      const data = await localActions.request('/library');
+      return {...data, canRetry: localActions.canRetry()};
+    });
+    ipcMain.handle('ttf:open-export-folder', async (event, ...args) => {
+      if (!trusted(event) || args.length !== 1 || typeof args[0] !== 'string' || args[0].length > 4096) throw Error('Untrusted folder request');
+      const {folder} = await localActions.request('/folder', {id: args[0]});
+      const error = await shell.openPath(folder);
+      if (error) throw Error(error);
+    });
+    ipcMain.handle('ttf:retry-catalog', (event, ...args) => {
+      if (!trusted(event) || args.length) throw Error('Untrusted retry request');
+      return localActions.retry();
+    });
+  }
   win.show();
   if (packagedWindows && smoke) {
     console.log('PREVIEW_METRICS ' + JSON.stringify({ startupMs: Date.now() - launchStarted,

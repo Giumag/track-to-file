@@ -8,7 +8,8 @@ const errorBox = $('errorBox');
 const previewCard = $('previewCard');
 const previewFixture = document.body.dataset.previewFixture === 'true';
 const previewCatalog = document.body.dataset.previewCatalog === 'true';
-const previewOnly = previewFixture || previewCatalog;
+const downloadEnabled = document.body.dataset.downloadEnabled === 'true';
+const previewOnly = previewFixture || (previewCatalog && !downloadEnabled);
 const previewStatus = $('previewStatus');
 const previewImage = $('previewImage');
 const previewTitle = $('previewTitle');
@@ -785,7 +786,7 @@ async function openDownloadChooser() {
   }
 
   if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
-  if (!currentPreview || currentPreviewUrl !== url) await requestPreview();
+  if (!downloadEnabled && (!currentPreview || currentPreviewUrl !== url)) await requestPreview();
   renderLayoutPreview();
   downloadModal.classList.remove('hidden');
   document.body.classList.add('modal-open');
@@ -808,13 +809,25 @@ async function beginDownload(config, errorSurface = 'page') {
   activeLayout = config.layout || 'content';
 
   try {
-    const res = await fetch('/api/start', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(config)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Impossibile avviare il download.');
+    let data;
+    if (downloadEnabled) {
+      data = await window.trackToFileDesktop.startDownload(config);
+      if (data.canceled) {
+        startBtn.disabled = false;
+        startBtn.textContent = 'Scarica MP3';
+        return false;
+      }
+      config = {...config, destination_root: data.destination_root};
+      destinationPath.value = config.destination_root;
+    } else {
+      const res = await fetch('/api/start', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(config)
+      });
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Impossibile avviare il download.');
+    }
 
     resetExportPanel();
     activeJob = data.job_id;
@@ -857,7 +870,7 @@ async function beginDownload(config, errorSurface = 'page') {
 async function confirmDownload() {
   hideModalError();
   const destination = destinationPath.value.trim() || defaultDestination;
-  if (!destination) {
+  if (!destination && !downloadEnabled) {
     showModalError('Indica una cartella di destinazione.');
     destinationPath.focus();
     return;
@@ -1022,7 +1035,11 @@ async function loadSystemStatus() {
     const res = await fetch('/api/system');
     const data = await res.json();
     if (!res.ok) throw new Error();
-    if (previewCatalog) { systemStatus.textContent = 'Locale / Local'; return; }
+    if (previewCatalog) {
+      systemStatus.textContent = 'Locale / Local';
+      if (downloadEnabled) { restoreDownloadPreferences(); renderLayoutPreview(); }
+      return;
+    }
     defaultDestination = data.downloads || '';
     if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
     restoreDownloadPreferences();
@@ -1083,6 +1100,7 @@ function refreshFixturePreview() {
   return requestPreview(true);
 }
 startBtn.addEventListener('click', previewOnly ? refreshFixturePreview : openDownloadChooser);
+if (downloadEnabled) $('previewBtn').addEventListener('click', refreshFixturePreview);
 
 downloadModalClose.addEventListener('click', closeDownloadChooser);
 cancelModalBtn.addEventListener('click', closeDownloadChooser);
@@ -1153,6 +1171,7 @@ browseDestinationBtn.addEventListener('click', async () => {
 confirmDownloadBtn.addEventListener('click', confirmDownload);
 
 async function postJson(url, payload = null) {
+  if (downloadEnabled && /^\/api\/(cancel|open-folder)\/[a-f0-9]{12}$/.test(url)) return window.trackToFileDesktop.downloadAction(url);
   const options = {method: 'POST'};
   if (payload !== null) {
     options.headers = {'Content-Type': 'application/json'};
@@ -1371,8 +1390,8 @@ async function restoreActiveJob() {
 }
 
 loadSystemStatus();
-if (!previewCatalog) {
-  loadLibrary();
+if (!previewCatalog) loadLibrary();
+if (!previewCatalog || downloadEnabled) {
   renderLayoutPreview();
   restoreActiveJob();
 }

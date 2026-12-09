@@ -7,7 +7,7 @@
   <title>{% if preview_catalog %}Track to File{% else %}Spotify → MP3{% endif %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3.7') }}">
 </head>
-<body{% if preview_fixture %} data-preview-fixture="true"{% elif preview_catalog %} data-preview-catalog="true"{% endif %}>
+<body{% if preview_fixture %} data-preview-fixture="true"{% elif preview_catalog %} data-preview-catalog="true"{% if spotdl_official %} data-download-enabled="true"{% endif %}{% endif %}>
   <div class="ambient ambient-one"></div>
   <div class="ambient ambient-two"></div>
 
@@ -40,21 +40,21 @@
         <input id="spotifyUrl" type="text" placeholder="Incolla qui il link Spotify…" autocomplete="off" spellcheck="false">
         <button id="pasteBtn" class="input-action" type="button">Incolla</button>
         <button id="clearUrlBtn" class="input-action compact hidden" type="button" aria-label="Cancella link">×</button>
-        <button id="startBtn" class="primary" type="button">{% if preview_fixture or preview_catalog %}Anteprima{% else %}Scarica{% endif %}</button>
+        <button id="startBtn" class="primary" type="button">{% if preview_fixture or (preview_catalog and not spotdl_official) %}Anteprima{% else %}Scarica MP3{% endif %}</button>{% if spotdl_official %}<button id="previewBtn" class="input-action" type="button">Anteprima / Preview</button>{% endif %}
       </div>
 
       {% if preview_fixture %}
       <p>Demo offline: titoli sintetici, nessun accesso a Spotify o acquisizione audio. / Offline demo: synthetic titles, no Spotify access or audio acquisition.</p>
       <p>Link di prova / Sample links: <code>spotify:track:TTFTrack001</code>, <code>spotify:album:TTFAlbum001</code>, <code>spotify:playlist:TTFPlaylist001</code>, <code>spotify:artist:TTFArtist001</code>, <code>https://spotify.link/ttf-demo</code>.</p>
       {% elif spotdl_official %}
-      <p>Catalogo spotDL in modalità API ufficiale; accesso secondo i permessi del tuo account. File locali o sorgenti CC0 autorizzate con ISRC verificato. / spotDL official API catalog; access depends on your account permissions. Authorized local audio or CC0 sources with matching ISRC.</p>
+      <p>Download MP3 con spotDL e API ufficiale Spotify (anteprima: solo brani singoli). Solo contenuti e sorgenti autorizzati. / spotDL MP3 download with the official Spotify API (preview: single tracks only). Authorized content and sources only.</p>
       {% elif preview_catalog %}
       <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.</p>
       {% endif %}
       {% if spotdl_configuration_available %}
       <details>
         <summary>Catalogo spotDL / spotDL catalog</summary>
-        <p>Usa un'app Spotify autorizzata. Le credenziali rimangono in memoria fino alla chiusura. / Use an authorized Spotify app. Credentials remain in memory until closing.</p>
+        <p>Per scaricare MP3 con il motore originale spotDL, configura un’app Spotify autorizzata. Le credenziali rimangono in memoria fino alla chiusura. / Configure an authorized Spotify app to download MP3s with the original spotDL engine. Credentials remain in memory until closing.</p>
         <form id="spotifyConfig" autocomplete="off">
           <label for="spotifyClientId">Client ID</label>
           <input id="spotifyClientId" type="text" required maxlength="128" autocomplete="off" spellcheck="false">
@@ -126,7 +126,7 @@
       </section>
       {% endif %}
 
-      <details class="advanced{% if preview_catalog %} hidden{% endif %}">
+      <details class="advanced{% if preview_catalog and not spotdl_official %} hidden{% endif %}">
         <summary>Opzioni avanzate</summary>
         <div class="advanced-grid">
           <label class="field">
@@ -248,10 +248,10 @@
       <div class="actions hidden" id="doneActions">
         <button id="openFolderBtn" class="primary">Apri cartella</button>
         <button id="retryMissingBtn" class="secondary hidden">Riprova mancanti</button>
-        <a id="zipBtn" class="secondary button-link" href="#">Crea ZIP su richiesta</a>
-        <button id="exportToggle" class="secondary" type="button" aria-expanded="false" aria-controls="exportPanel">Salva in altri formati</button>
+        <a id="zipBtn" class="secondary button-link{% if spotdl_official %} hidden{% endif %}" href="#">Crea ZIP su richiesta</a>
+        <button id="exportToggle" class="secondary{% if spotdl_official %} hidden{% endif %}" type="button" aria-expanded="false" aria-controls="exportPanel">Salva in altri formati</button>
         <button id="newDownloadBtn" class="secondary">Nuovo download</button>
-        <button id="clearBtn" class="ghost danger-text">Elimina MP3 di questo download</button>
+        <button id="clearBtn" class="ghost danger-text{% if spotdl_official %} hidden{% endif %}">Elimina MP3 di questo download</button>
       </div>
 
       <section id="exportPanel" class="export-panel hidden" aria-labelledby="exportHeading">
@@ -362,14 +362,14 @@
             <span class="step-number">1</span>
             <strong>Destinazione base</strong>
           </div>
-          <small>Predefinita: cartella <code>downloads</code> dell’app</small>
+          <small>{% if spotdl_official %}Cartella scelta da te / Your selected folder{% else %}Predefinita: cartella <code>downloads</code> dell’app{% endif %}</small>
         </div>
         <div class="destination-shell">
-          <input id="destinationPath" type="text" spellcheck="false" autocomplete="off" aria-label="Cartella di destinazione">
+          <input id="destinationPath" type="text"{% if spotdl_official %} readonly{% endif %} spellcheck="false" autocomplete="off" aria-label="Cartella di destinazione">
           <button id="browseDestinationBtn" class="secondary" type="button">Scegli cartella…</button>
-          <button id="resetDestinationBtn" class="ghost" type="button">Usa Downloads</button>
+          <button id="resetDestinationBtn" class="ghost{% if spotdl_official %} hidden{% endif %}" type="button">Usa Downloads</button>
         </div>
-        <small class="destination-help">Puoi usare il selettore del sistema oppure incollare un percorso assoluto. La cartella viene creata se non esiste.</small>
+        <small class="destination-help">{% if spotdl_official %}Scegli una cartella esistente con il selettore nativo. / Choose an existing folder using the native picker.{% else %}Puoi usare il selettore del sistema oppure incollare un percorso assoluto. La cartella viene creata se non esiste.{% endif %}</small>
         <div class="destination-status" id="destinationStatus">Destinazione predefinita dell’app</div>
       </section>
 

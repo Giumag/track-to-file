@@ -140,6 +140,14 @@ def reject_external_requests():
         if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and LOCAL_EXPORT_TOKEN and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
             return None
         return jsonify({"error": "Local export is restricted to the desktop parent."}), 403
+    if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
+        # The renderer can poll its own job; mutations require the native parent.
+        if request.method == "GET" and re.fullmatch(r"/api/status/[a-f0-9]{12}", request.path):
+            return None
+        if request.method == "POST" and (request.path == "/api/start" or re.fullmatch(r"/api/(cancel|open-folder)/[a-f0-9]{12}", request.path)):
+            if session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")) and LOCAL_EXPORT_TOKEN:
+                return None
+            return jsonify({"error": "Download requires the desktop parent."}), 403
     if DESKTOP_EXPORT_TEST and (
         (request.method == "GET" and request.path == f"/api/status/{DESKTOP_FIXTURE_JOB}")
         or (request.method in {"GET", "POST"} and request.path == f"/api/export/{DESKTOP_FIXTURE_JOB}")
@@ -191,6 +199,10 @@ def safe_job(job_id: str) -> dict[str, Any] | None:
 
 
 def add_log(job_id: str, line: str) -> None:
+    if DESKTOP_PREVIEW_CATALOG:
+        for value in _spotdl_credentials:
+            if value:
+                line = line.replace(value, "[redacted]")
     line = line.rstrip("\r\n")
     if not line:
         return
@@ -322,11 +334,14 @@ def path_is_within(path: Path, parent: Path) -> bool:
 
 
 def normalize_destination_root(value: str | None, *, create: bool = False) -> Path:
-    raw = str(value or "").strip()
+    raw = str(value or "")
+    if not DESKTOP_PREVIEW_CATALOG or not Path(raw).is_absolute():
+        raw = raw.strip()
     if not raw:
         path = DOWNLOAD_ROOT
     else:
-        expanded = expand_host_path(raw, HOST_HOME, HOST_ENV) if HOST_ENV is not None else os.path.expandvars(os.path.expanduser(raw))
+        # A native picker returns a literal absolute path, not shell syntax.
+        expanded = raw if DESKTOP_PREVIEW_CATALOG and Path(raw).is_absolute() else (expand_host_path(raw, HOST_HOME, HOST_ENV) if HOST_ENV is not None else os.path.expandvars(os.path.expanduser(raw)))
         path = Path(expanded)
         if not path.is_absolute():
             raise ValueError("La cartella di destinazione deve essere un percorso assoluto.")
@@ -982,11 +997,30 @@ def migrate_existing_library_once() -> None:
 
 
 
+# Keep the original CLI commands, but supply the official Spotify settings only
+# inside the child. Credentials never become OS command-line arguments or files.
+OFFICIAL_CLI_BOOTSTRAP = """import json, sys
+client_id, client_secret, token = json.loads(sys.stdin.readline())
+sys.stdin.close()
+sys.argv = ['spotdl', *sys.argv[1:], '--use-official-api', '--no-cache', '--client-id', client_id, '--client-secret', client_secret]
+if token:
+    sys.argv.extend(['--auth-token', token])
+from spotdl.console.entry_point import console_entry_point
+console_entry_point()
+"""
+
+
 def run_process(job_id: str, cmd: list[str]) -> int:
     if (safe_job(job_id) or {}).get("cancel_requested"):
         return -1
+    official = DESKTOP_PREVIEW_CATALOG
+    if official:
+        if not SPOTDL_OFFICIAL or not all(_spotdl_credentials[:2]) or cmd[:3] != [sys.executable, "-m", "spotdl"]:
+            raise RuntimeError("Official spotDL configuration required.")
+        cmd = [sys.executable, "-c", OFFICIAL_CLI_BOOTSTRAP, *cmd[3:]]
     process = subprocess.Popen(
         cmd,
+        stdin=subprocess.PIPE if official else None,
         cwd=PROVIDER_WORK if PROVIDER_WORK is not None else BASE_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -1003,6 +1037,13 @@ def run_process(job_id: str, cmd: list[str]) -> int:
         if job_id in jobs:
             jobs[job_id]["pid"] = process.pid
 
+    if official:
+        assert process.stdin is not None
+        try:
+            process.stdin.write(json.dumps(_spotdl_credentials) + "\n")
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            terminate_job_process(job_id)
     if (safe_job(job_id) or {}).get("cancel_requested"):
         terminate_job_process(job_id)
     assert process.stdout is not None
@@ -2225,7 +2266,9 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
         if manifest_return_code != 0 and not manifest_file.exists():
             raise RuntimeError(f"spotDL non ha potuto creare il manifest Spotify (codice {manifest_return_code}).")
 
-        manifest = load_spotdl_manifest(manifest_file)
+        manifest = load_spotdl_manifest(manifest_file, strict=True) if DESKTOP_PREVIEW_CATALOG else load_spotdl_manifest(manifest_file)
+        if DESKTOP_PREVIEW_CATALOG and (manifest_return_code != 0 or len(manifest) != 1 or manifest[0]["url"] != canonical_track_url(spotify_url)):
+            raise RuntimeError("Official Spotify metadata did not confirm the requested track.")
         if not manifest:
             raise RuntimeError("Spotify non ha restituito tracce utilizzabili per questo link.")
 
@@ -2970,6 +3013,21 @@ def api_preview():
 
 @app.post("/api/start")
 def api_start():
+    if DESKTOP_PREVIEW_CATALOG:
+        # Serialize download admission with local exports and parent shutdown.
+        with exports_lock:
+            if desktop_export_closing or any(state["status"] == "running" for state in exports.values()):
+                return jsonify({"error": "Finish the current export first."}), 409
+            if not SPOTDL_OFFICIAL:
+                return jsonify({"error": "Official spotDL configuration required."}), 403
+            with jobs_lock:
+                if any(job["status"] in RUNNING_STATUSES for job in jobs.values()):
+                    return jsonify({"error": "A download is already running."}), 409
+            return start_download()
+    return start_download()
+
+
+def start_download():
     payload = request.get_json(silent=True)
     if payload is None:
         payload = {}
@@ -2984,7 +3042,15 @@ def api_start():
     if layout not in OUTPUT_LAYOUTS:
         return jsonify({"error": "Struttura cartelle non riconosciuta."}), 400
     try:
-        destination_root = normalize_destination_root(str(payload.get("destination_root") or ""), create=False)
+        if DESKTOP_PREVIEW_CATALOG:
+            raw = payload.get("destination_root")
+            if not isinstance(raw, str) or not Path(raw).is_absolute():
+                raise ValueError("Select a destination with the native folder picker.")
+            destination_root = normalize_destination_root(raw, create=False)
+            if not destination_root.is_dir() or any(path_is_within(destination_root, root) for root in (BASE_DIR, DATA_ROOT)):
+                raise ValueError("Select an existing folder outside application data.")
+        else:
+            destination_root = normalize_destination_root(str(payload.get("destination_root") or ""), create=False)
     except (ValueError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -2998,6 +3064,8 @@ def api_start():
         spotify_url = resolve_spotify_url(cached_url or spotify_url)
     except (ValueError, OSError) as exc:
         return jsonify({"error": f"Link Spotify non risolto: {exc}"}), 400
+    if DESKTOP_PREVIEW_CATALOG and detect_spotify_type(spotify_url) != "track":
+        return jsonify({"error": "The first desktop download preview supports single Spotify tracks only."}), 400
     canonical = canonical_spotify_key(spotify_url)
     options = {
         "bitrate": payload.get("bitrate") if payload.get("bitrate") in {"auto", "128k", "192k", "256k", "320k"} else "auto",
@@ -3143,7 +3211,7 @@ def api_status(job_id: str):
             "legacy_count": int(job.get("legacy_count") or 0),
             "search_done_count": int(job.get("search_done_count") or 0),
             "matched_count": int(job.get("matched_count") or 0),
-            "zip_available": bool(files) and job["status"] not in RUNNING_STATUSES,
+            "zip_available": not DESKTOP_PREVIEW_CATALOG and bool(files) and job["status"] not in RUNNING_STATUSES,
         }
     )
 
@@ -3786,6 +3854,10 @@ def api_local_export():
     with exports_lock:
         if desktop_export_closing or exports.get(LOCAL_EXPORT_JOB, {}).get("status") == "running":
             return jsonify({"error": "Export already running or closing."}), 409
+        if DESKTOP_PREVIEW_CATALOG:
+            with jobs_lock:
+                if any(job["status"] in RUNNING_STATUSES for job in jobs.values()):
+                    return jsonify({"error": "Finish the current download first."}), 409
         try:
             if "layout" in payload:
                 folder = destination
@@ -4229,8 +4301,8 @@ if __name__ == "__main__":
                         desktop_export_closing = True
                         active_at_close = any(state["status"] == "running" for state in exports.values())
                     while True:
-                        with exports_lock:
-                            if not any(state["status"] == "running" for state in exports.values()):
+                        with exports_lock, jobs_lock:
+                            if not any(state["status"] == "running" for state in exports.values()) and not any(job["status"] in RUNNING_STATUSES for job in jobs.values()):
                                 break
                         time.sleep(0.02)
                     if DESKTOP_EXPORT_TEST:

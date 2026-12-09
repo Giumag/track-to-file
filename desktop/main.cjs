@@ -47,7 +47,7 @@ const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
 const localToken = randomBytes(32).toString('hex');
-let localBusy = false, closeApproved = false;
+let localBusy = false, downloadBusy = false, closeApproved = false;
 
 function stop() {
   if (stopPromise) return stopPromise;
@@ -169,7 +169,7 @@ function installLocalMenu(origin) {
     catch (error) { cancelPending = false; throw error; }
   };
   const convert = async (format, catalog = null, bitrate = 'auto', retry = false, importManifest = false) => {
-    if (localBusy || stopping) return 'busy';
+    if (localBusy || downloadBusy || stopping) return 'busy';
     localBusy = true;
     try {
       if (importManifest) {
@@ -255,9 +255,9 @@ function installLocalMenu(origin) {
 }
 
 function confirmClose() {
-  if (!localExportEnabled || !localBusy || closeApproved || !win || win.isDestroyed()) return true;
+  if (!localExportEnabled || (!localBusy && !downloadBusy) || closeApproved || !win || win.isDestroyed()) return true;
   closeApproved = localDialogs.showMessageBoxSync(win, { type: 'question', buttons: [t('Keep open'), t('Finish and close')], cancelId: 0, defaultId: 0,
-    message: t('Finish any accepted export before closing?') }) === 1;
+    message: downloadBusy ? (language === 'it' ? 'Terminare il download prima di chiudere?' : 'Finish the download before closing?') : t('Finish any accepted export before closing?') }) === 1;
   return closeApproved;
 }
 
@@ -303,6 +303,7 @@ app.whenReady().then(async () => {
   // One capability, no renderer-supplied path or dialog options.
   let pickerOpen = false;
   let smokePicks = 0;
+  let pickedDownloadDirectory;
   ipcMain.handle('ttf:pick-directory', async (event, ...args) => {
     if (args.length || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame || event.senderFrame.url !== origin + '/')
       throw Error('Untrusted folder picker request');
@@ -312,6 +313,7 @@ app.whenReady().then(async () => {
       const result = smoke
         ? (++smokePicks === 1 ? { canceled: false, filePaths: [scratch] } : { canceled: true, filePaths: [] })
         : await dialog.showOpenDialog(win, { properties: ['openDirectory'] });
+      if (!result.canceled) pickedDownloadDirectory = result.filePaths[0];
       return result.canceled ? { canceled: true } : { canceled: false, path: result.filePaths[0] };
     } finally { pickerOpen = false; }
   });
@@ -359,6 +361,59 @@ app.whenReady().then(async () => {
   });
   if (previewCatalog) {
     const trusted = event => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === screenUrl;
+    const downloadRequest = async (route, payload) => {
+      const response = await fetch(origin + route, {method: payload === undefined ? 'GET' : 'POST', redirect: 'error',
+        headers: {'X-Track-To-File-Session': token, 'X-Track-To-File-Local-Export': localToken, 'Content-Type': 'application/json'},
+        body: payload === undefined ? undefined : JSON.stringify(payload)});
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || 'Download request failed');
+      return data;
+    };
+    ipcMain.handle('ttf:start-download', async (event, config) => {
+      if (!trusted(event) || !config || typeof config !== 'object' ||
+          typeof config.url !== 'string' || config.url.length > 2048 ||
+          !validQuality('mp3', config.bitrate) || typeof config.playlist_numbering !== 'boolean' ||
+          typeof config.refresh_metadata !== 'boolean' || !['content', 'flat', 'album', 'artist', 'artist_album', 'content_artist_album'].includes(config.layout))
+        throw Error('Untrusted download request');
+      if (downloadBusy || localBusy || stopping || pickerOpen) throw Error('Another job or dialog is active');
+      downloadBusy = true;
+      let admitted = false;
+      try {
+        if (!pickedDownloadDirectory || config.destination_root !== pickedDownloadDirectory) {
+          const chosen = await dialog.showOpenDialog(win, {properties: ['openDirectory']});
+          if (chosen.canceled || stopping) return {canceled: true};
+          pickedDownloadDirectory = chosen.filePaths[0];
+        }
+        const detail = language === 'it' ? 'Conferma di possedere i diritti e che la sorgente consente il download. Nessun aggiramento delle restrizioni.' : 'Confirm that you have the rights and the source permits downloading. Do not bypass restrictions.';
+        const confirmation = await dialog.showMessageBox(win, {type: 'question', buttons: [t('Cancel'), language === 'it' ? 'Scarica MP3' : 'Download MP3'], defaultId: 0, cancelId: 0,
+          message: config.url, detail: detail + '\n' + pickedDownloadDirectory});
+        if (confirmation.response !== 1 || stopping) return {canceled: true};
+        const destination = pickedDownloadDirectory;
+        const data = await downloadRequest('/api/start', {url: config.url, bitrate: config.bitrate,
+          playlist_numbering: config.playlist_numbering, refresh_metadata: config.refresh_metadata, layout: config.layout, destination_root: destination});
+        admitted = true;
+        // Observe the actual worker state for close confirmation, independently of renderer polling.
+        void (async () => {
+          try {
+            while (!stopping) {
+              const state = await downloadRequest('/api/status/' + data.job_id);
+              if (!['queued', 'resolving', 'running', 'canceling'].includes(state.status)) break;
+              await new Promise(resolve => setTimeout(resolve, 1200));
+            }
+          } catch (error) { console.error(error.message); }
+          finally { downloadBusy = false; }
+        })();
+        return {...data, destination_root: destination};
+      } finally {
+        // Successful admission owns the flag until the worker reaches a terminal state.
+        if (!admitted) downloadBusy = false;
+      }
+    });
+    ipcMain.handle('ttf:download-action', (event, route) => {
+      if (!trusted(event) || typeof route !== 'string' || !/^\/api\/(cancel|open-folder)\/[a-f0-9]{12}$/.test(route))
+        throw Error('Untrusted download action');
+      return downloadRequest(route, {});
+    });
     ipcMain.handle('ttf:spotify-config', (event, ...args) => {
       if (!trusted(event) || args.length !== 3 || args.some((value, i) => typeof value !== 'string' || value.length > (i === 2 ? 4096 : 128)))
         throw Error('Untrusted Spotify configuration request');
@@ -498,6 +553,19 @@ app.whenReady().then(async () => {
         })()`);
         if (!configured) throw Error('Spotify configuration UI/session boundary failed');
         console.log('PASS: actual Electron Spotify setup form, parent-only IPC, session-only activation and rejected reconfiguration (no service access)');
+        const downloadUI = await win.webContents.executeJavaScript(`(async () => {
+          if (document.body.dataset.downloadEnabled !== 'true') return false;
+          document.getElementById('spotifyUrl').value = 'https://open.spotify.com/track/FixtureA';
+          document.getElementById('startBtn').click();
+          if (document.getElementById('downloadModal').classList.contains('hidden')) return false;
+          const button = document.getElementById('browseDestinationBtn');
+          button.click();
+          for (let i = 0; i < 100 && button.disabled; i++) await new Promise(resolve => setTimeout(resolve, 20));
+          const response = await fetch('/api/start', {method:'POST', headers:{'Content-Type':'application/json','X-Track-To-File-Local-Export':'fake'}, body:'{}'});
+          return !button.disabled && !!document.getElementById('destinationPath').value && response.status === 403;
+        })()`);
+        if (!downloadUI) throw Error('Original download UI or parent-only gate failed');
+        console.log('PASS: actual Electron original download chooser, native folder IPC and denied renderer start (no service access)');
       }
       console.log('PASS: worker uses persistent test profile');
       smokeComplete = true;

@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('trackToFileDesktop', {
   pickDirectory: () => ipcRenderer.invoke('ttf:pick-directory'),
+  startDownload: config => ipcRenderer.invoke('ttf:start-download', config),
+  downloadAction: route => ipcRenderer.invoke('ttf:download-action', route),
 });
 
 contextBridge.exposeInMainWorld('trackToFileLocal', {

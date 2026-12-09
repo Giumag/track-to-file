@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { Menu } = require('electron');
 const PAGE = 'https://commons.wikimedia.org/wiki/File:Fixture.mp3';
 module.exports = function catalogSmoke(root) {
   const source = path.join(root, 'Fixture.mp3');
@@ -15,7 +16,7 @@ module.exports = function catalogSmoke(root) {
   const dialogs = {
     async showOpenDialog(_win, options) {
       picks++;
-      return {canceled: false, filePaths: [options.filters ? source : output]};
+      return {canceled: false, filePaths: [options.filters?.[0]?.extensions?.includes('spotdl') ? path.join(root, 'Fixture.spotdl') : options.filters ? source : output]};
     },
     async showMessageBox(_win, options) {
       if (options.type === 'question') {
@@ -174,8 +175,85 @@ module.exports = function catalogSmoke(root) {
     assert.equal(await evaluate("window.trackToFileLocal.cancelExport()"), false);
     assert.equal(approvals.length, 0);
     console.log('PASS: real Electron acquisition progress, parent-only cancel, pending feedback and safe canceled state (held fixture transfer)');
+    fs.writeFileSync(path.join(root, 'updated-metadata'), '');
+    approvals.push(1);
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      get('catalogReuse').checked = true;
+      get('catalogReuse').dispatchEvent(new Event('change'));
+      if (get('catalogRefreshTags').disabled || get('catalogRefreshTags').checked) throw Error('Tag refresh is not explicit');
+      get('catalogRefreshTags').click();
+      get('catalogExportBtn').click();
+      for (let i=0; i<500; i++) {
+        if (!get('catalogExportBtn').disabled && get('catalogExportStatus').textContent.includes('Done')) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      throw Error('Tag refresh timed out');
+    })()`);
+    const refreshed = await request();
+    assert.equal(refreshed.status, 'done');
+    assert.equal(refreshed.refreshed, 2);
+    assert.deepEqual(refreshed.events.map(e => e.result), ['refreshed','refreshed']);
+    assert.equal(fs.readdirSync(path.join(refreshed.folder, 'Various Artists', 'Album')).filter(n => n.endsWith('.mp3')).length, 4);
+    assert.equal(approvals.length, 0);
+    console.log('PASS: real Electron explicit MP3 tag refresh with no new output copies (fixture catalog and dialogs)');
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);
+    approvals.push(1);
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      const until = async predicate => {
+        for (let i=0; i<500; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error('Artist smoke timed out: ' + get('catalogTracksStatus').textContent + ' ' + get('catalogExportStatus').textContent);
+      };
+      get('spotifyUrl').value = 'https://open.spotify.com/artist/ABC123';
+      get('spotifyUrl').dispatchEvent(new Event('input'));
+      get('startBtn').click();
+      await until(() => get('catalogTracksBtn').textContent.includes('List releases') && !get('catalogTracks').classList.contains('hidden'));
+      get('catalogTracksBtn').click();
+      await until(() => get('catalogTrackList').querySelector('button'));
+      if (!get('catalogExport').classList.contains('hidden')) throw Error('Artist has no selected edition');
+      get('catalogTrackList').querySelector('button').click();
+      await until(() => !get('catalogExport').classList.contains('hidden'));
+      if (get('catalogTrackList').children.length !== 2) throw Error('Wrong artist edition manifest');
+      get('catalogExportFormat').value = 'flac';
+      get('catalogExportFormat').dispatchEvent(new Event('change'));
+      get('catalogExportBtn').click();
+      await until(() => !get('catalogExportBtn').disabled && get('catalogExportStatus').textContent.includes('Done'));
+    })()`);
+    const artist = await request();
+    assert.equal(artist.status, 'done');
+    assert.equal(artist.completed, 2);
+    assert.equal(artist.format, 'flac');
+    assert.equal((await evaluate("window.trackToFileLocal.library()")).entries.length, 2);
+    assert.equal(approvals.length, 0);
+    assert.equal(hash(), original);
+    console.log('PASS: real Electron artist release selection and two ordered FLAC outputs (fixture catalog and dialogs)');
+    const item = Menu.getApplicationMenu().getMenuItemById('import-spotdl-flac');
+    assert.ok(item);
+    const beforeImport = fs.readdirSync(output).length;
+    for (const approval of [0, 1]) {
+      approvals.push(approval);
+      item.click(item, win, {});
+      for (let i=0; i<500; i++) {
+        if (!(await evaluate('window.trackToFileLocal.exportJob()')).busy) break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.equal((await evaluate('window.trackToFileLocal.exportJob()')).busy, false);
+      assert.ifError(error ? Error(error) : null);
+      assert.equal(approvals.length, 0);
+      assert.equal(fs.readdirSync(output).length, beforeImport + approval);
+    }
+    const imported = await request();
+    assert.equal(imported.status, 'done');
+    assert.equal(imported.completed, 2);
+    assert.deepEqual(fs.readdirSync(imported.folder).sort(), ['001 - First.flac', '002 - First.flac']);
+    assert.equal((await evaluate('window.trackToFileLocal.library()')).entries.length, 3);
+    assert.equal(hash(), original);
+    console.log('PASS: real Electron native spotDL manifest import, consent cancellation, ordered repeat and source preservation');
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
   }};
 };

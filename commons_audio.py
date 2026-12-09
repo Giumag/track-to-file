@@ -85,17 +85,27 @@ def discover(manifest):
     rows = manifest["tracks"]
     if not rows or len(rows) > 500:
         raise ValueError("Invalid catalog track list.")
-    ids, codes = set(), set()
+    ids, codes, tracks = set(), set(), set()
+    spotify = manifest.get("source") == "spotdl"
     for row in rows:
-        mbid = row["recording_mbid"]
-        if not isinstance(mbid, str) or not MBID.fullmatch(mbid):
-            raise ValueError("Invalid recording identifier.")
-        ids.add(mbid)
+        if spotify:
+            track = row.get("url")
+            if not isinstance(track, str) or not re.fullmatch(r"https://open\.spotify\.com/track/[A-Za-z0-9]+", track):
+                raise ValueError("Invalid Spotify track identifier.")
+            if not row.get("isrcs"):
+                raise ValueError("Commons discovery requires an ISRC for each Spotify track.")
+            tracks.add(track)
+        else:
+            mbid = row["recording_mbid"]
+            if not isinstance(mbid, str) or not MBID.fullmatch(mbid):
+                raise ValueError("Invalid recording identifier.")
+            ids.add(mbid)
+            tracks.add(mbid)
         for code in row["isrcs"]:
             if not isinstance(code, str) or not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", code):
                 raise ValueError("Invalid ISRC.")
             codes.add(code)
-    if len(ids) > 20 or len(codes) > 40:
+    if len(tracks) > 20 or len(codes) > 40:
         raise ValueError("Discovery supports up to 20 recordings and 40 ISRCs.")
     terms = " OR ".join(f'"{identifier}"' for identifier in sorted(ids | codes))
     query = urlencode(dict(action="query", format="json", formatversion=2, generator="search",
@@ -120,7 +130,7 @@ def discover(manifest):
         except (ValueError, KeyError, TypeError, AttributeError):
             continue
         candidates[url] = dict(title=canonical_title[5:], page=url, bytes=size, license=license_url)
-    return {"candidates": list(candidates.values()), "recordings": len(ids), "limited": "continue" in data}
+    return {"candidates": list(candidates.values()), "recordings": len(tracks), "limited": "continue" in data}
 
 
 def acquire(urls, directory, canceled):

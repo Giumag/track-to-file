@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shutil
 import subprocess
@@ -184,18 +185,34 @@ def apply_text_tags(tags, song):
     put(TDRC, song.get('date') or song.get('year'))
     put(TCON, song.get('genres'))
     put(TSRC, song.get('isrc'))
+    if song.get('spotify_manifest_url'):
+        from mutagen.id3 import WOAS
+        tags.setall('WOAS', [WOAS(url=song['spotify_manifest_url'])])
 
 
-def refresh_mp3_tags(path: Path, song: dict) -> None:
+def refresh_mp3_tags(path: Path, song: dict, *, expected_sha256=None, ffmpeg=None) -> str | None:
     """Refresh text tags on a verified MP3, never invoke a downloader or move a duplicate."""
     from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, TRCK, TPOS, TDRC, TCON, TSRC, APIC
     from mutagen.mp3 import MP3
     from urllib.parse import urlparse
     from urllib.request import urlopen
+    def digest(file):
+        with file.open('rb') as handle:
+            return hashlib.file_digest(handle, 'sha256').hexdigest()
+    def audio_hash(file):
+        return subprocess.check_output([ffmpeg, '-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
+            '-i', str(file), '-map', '0:a:0', '-c:a', 'copy', '-f', 'hash', '-'],
+            stderr=subprocess.PIPE, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     before = path.stat()
+    if expected_sha256 is not None and (not ffmpeg or path.resolve() != path or digest(path) != expected_sha256):
+        raise ValueError('Verified MP3 changed before tag refresh.')
     temp = path.with_name(f'.{uuid.uuid4().hex}.tmp')
     try:
         shutil.copy2(path, temp)
+        if expected_sha256 is not None:
+            if digest(temp) != expected_sha256:
+                raise ValueError('Verified MP3 changed during copy.')
+            encoded = audio_hash(temp)
         audio = MP3(temp)
         if audio.tags is None:
             audio.add_tags()
@@ -205,7 +222,7 @@ def refresh_mp3_tags(path: Path, song: dict) -> None:
         # Spotify CDN image is successfully retrieved and recognized.
         cover_url = str(song.get('cover_url') or '')
         parsed = urlparse(cover_url)
-        if parsed.scheme == 'https' and parsed.hostname in {'i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com'}:
+        if expected_sha256 is None and parsed.scheme == 'https' and parsed.hostname in {'i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com'}:
             try:
                 with urlopen(cover_url, timeout=8) as response:
                     image = response.read(8 * 1024 * 1024 + 1)
@@ -219,9 +236,13 @@ def refresh_mp3_tags(path: Path, song: dict) -> None:
         checked = MP3(temp)
         if abs(checked.info.length - audio.info.length) > 0.1:
             raise ValueError('Durata cambiata durante l’aggiornamento dei tag')
+        if expected_sha256 is not None and (audio_hash(temp) != encoded or path.resolve() != path or digest(path) != expected_sha256):
+            raise ValueError('Audio or verified MP3 changed; tags not published.')
         after = path.stat()
-        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        if (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_size):
             raise RuntimeError('File modificato durante l’aggiornamento; originale preservato')
+        updated_digest = digest(temp) if expected_sha256 is not None else None
         os.replace(temp, path)
+        return updated_digest
     finally:
         temp.unlink(missing_ok=True)

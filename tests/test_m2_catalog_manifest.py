@@ -61,6 +61,48 @@ def main():
     print("PASS: ordered multi-disc manifest, repeat recordings, credits, duration, ISRC, incomplete and unsafe data rejection")
 
 
+def artist_tests():
+    artist = preview("artist")
+    edition = {**release(), "artist-credit": [{"name": "Artist", "artist": {"id": ID}}]}
+    selection = "https://musicbrainz.org/release/" + ID
+    with patch.object(mb, "_catalog_json", return_value={"release-count": 26, "release-offset": 25, "releases": [edition]}) as lookup:
+        result = mb.artist_releases(artist, 25)
+        assert result["next_offset"] is None and result["release_count"] == 26
+        assert result["releases"][0]["catalog_url"] == selection
+        assert "artist=" + ID in lookup.call_args.args[0] and "offset=25" in lookup.call_args.args[0]
+    with patch.object(mb, "_catalog_json", return_value=edition):
+        manifest = mb.catalog_manifest(artist, selection)
+        assert manifest["canonical_url"] == selection and manifest["catalog_url"] == selection
+        assert manifest["track_count"] == 2 and manifest["tracks"][1]["list_position"] == 2
+    for payload in ({"release-count": 2, "release-offset": 0, "releases": [edition]},
+                    {"release-count": 1, "release-offset": 0, "releases": [release()]},
+                    {"release-count": 2, "release-offset": 0, "releases": [edition, edition]}):
+        with patch.object(mb, "_catalog_json", return_value=payload):
+            try:
+                mb.artist_releases(artist)
+            except mb.CatalogError:
+                pass
+            else:
+                raise AssertionError(payload)
+    with patch.object(mb, "_catalog_json", return_value=release()):
+        try:
+            mb.catalog_manifest(artist, selection)
+        except mb.CatalogError:
+            pass
+        else:
+            raise AssertionError("Unrelated release accepted")
+    with patch.object(mb, "_catalog_json", side_effect=AssertionError("Unexpected lookup")):
+        for call in (lambda: mb.artist_releases(artist, True), lambda: mb.artist_releases(artist, -1),
+                     lambda: mb.catalog_manifest(artist, "https://evil.invalid/release/" + ID)):
+            try:
+                call()
+            except mb.CatalogError:
+                pass
+            else:
+                raise AssertionError("Invalid artist selection accepted")
+    print("PASS: paged artist editions, exact selection, ordered tracks, separate release identity, rejected incomplete or unrelated releases")
+
+
 def route():
     import app
     token = "ab" * 32
@@ -74,6 +116,21 @@ def route():
         assert client.post("/api/preview", json=payload, base_url=base).status_code == 403
         r = client.post("/api/preview", json=payload, base_url=base, headers={app.SESSION_HEADER: token})
         assert r.status_code == 200 and r.json["track_count"] == 2, r.data
+        with patch.object(mb, "catalog_preview", return_value=preview("artist")), patch.object(mb, "_catalog_json") as lookup:
+            app.preview_cache.clear()
+            payload = {"url": preview("artist")["canonical_url"], "manifest": True}
+            auth = {app.SESSION_HEADER: token}
+            edition = {**release(), "artist-credit": [{"name": "Artist", "artist": {"id": ID}}]}
+            lookup.return_value = {"release-count": 1, "release-offset": 0, "releases": [edition]}
+            r = client.post("/api/preview", json=payload, base_url=base, headers=auth)
+            assert r.status_code == 200 and r.json["release_count"] == 1, r.data
+            payload["catalog_url"] = r.json["releases"][0]["catalog_url"]
+            lookup.return_value = edition
+            r = client.post("/api/preview", json=payload, base_url=base, headers=auth)
+            assert r.status_code == 200 and r.json["track_count"] == 2, r.data
+            assert app.catalog_manifest_for_selection(payload) == r.json
+            lookup.return_value = release()
+            assert client.post("/api/preview", json=payload, base_url=base, headers=auth).status_code == 422
         app.preview_cache.clear()
     print("PASS: authenticated manifest route (mocked catalog)")
 
@@ -99,5 +156,6 @@ if __name__ == "__main__":
         live()
     else:
         main()
+        artist_tests()
         if "--unit-only" not in sys.argv:
             route()

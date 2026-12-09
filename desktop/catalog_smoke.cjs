@@ -44,7 +44,11 @@ module.exports = function catalogSmoke(root) {
       await until(() => !get('catalogExport').classList.contains('hidden'));
       if (get('catalogTrackList').children.length !== 2) throw Error('Wrong ordered manifest');
       get('catalogExportFormat').value = 'flac';
-      get('commonsSources').value = ${JSON.stringify(PAGE)};
+      get('commonsDiscoverBtn').click();
+      await until(() => get('commonsCandidates').children.length === 1);
+      if (get('commonsSources').value) throw Error('Discovery selected a source automatically');
+      get('commonsCandidates').querySelector('button').click();
+      if (get('commonsSources').value !== ${JSON.stringify(PAGE)}) throw Error('Wrong discovery selection');
     })()`);
     assert.equal(await evaluate("fetch('/api/local-export').then(r=>r.status)"), 403);
     assert.equal(await evaluate("window.trackToFileLocal.convertCatalogOnline('flac','https://open.spotify.com/album/ABC123','https://musicbrainz.org/release/12345678-1234-1234-1234-123456789abc',['https://evil.invalid/']).then(()=>false,()=>true)"), true);
@@ -75,6 +79,6 @@ module.exports = function catalogSmoke(root) {
     assert.equal(approvals.length, 0);
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);
-    console.log('PASS: real Electron catalog local and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
+    console.log('PASS: real Electron catalog discovery, local and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
   }};
 };

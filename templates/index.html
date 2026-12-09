@@ -74,9 +74,12 @@
           <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
           <details>
             <summary>Sorgenti online autorizzate / Authorized online sources</summary>
+            <button id="commonsDiscoverBtn" class="input-action" type="button">Cerca sorgenti per ID / Find sources by ID</button>
+            <p id="commonsDiscoverStatus" role="status" aria-live="polite"></p>
+            <ul id="commonsCandidates"></ul>
             <label for="commonsSources">Link alle pagine File: MP3 CC0 di Wikimedia Commons, uno per riga / CC0 MP3 file page links, one per line</label>
             <textarea id="commonsSources" rows="3" maxlength="40980" spellcheck="false" style="width:100%" placeholder="https://commons.wikimedia.org/wiki/File:…mp3"></textarea>
-            <p>Verifica i diritti sulle pagine dei file. Servono ID e durata coerenti; nessuna ricerca audio automatica. / Check rights on the file pages. Matching IDs and duration required; no automatic audio search.</p>
+            <p>Verifica i diritti sulle pagine dei file. La ricerca propone candidati CC0, non corrispondenze verificate. Servono ID e durata coerenti. / Check rights on the file pages. Search suggests CC0 candidates, not verified matches. Matching IDs and duration required.</p>
             <button id="commonsExportBtn" class="input-action" type="button">Acquisisci da Commons ed esporta / Acquire from Commons and export</button>
           </details>
           <p id="catalogExportStatus" role="status" aria-live="polite"></p>

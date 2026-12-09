@@ -8,6 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 
 from test_m2_catalog_export import app, fixture, row, FIRST, URL, CATALOG
@@ -33,6 +34,78 @@ def transport(metadata, audio):
         assert url == MEDIA
         return io.BytesIO(audio)
     return open_url
+
+
+def discovery():
+    manifest = {'tracks': [row(FIRST, 'First', 'USABC2300001'), row(FIRST, 'Repeat', 'USABC2300001')]}
+    good = json.loads(response(b'audio'))['query']['pages'][0]
+    bad = {**good, 'imageinfo': [{**good['imageinfo'][0], 'extmetadata': {}}]}
+    malicious = {**good, 'imageinfo': [{**good['imageinfo'][0], 'url': 'https://evil.invalid/Fixture.mp3'}]}
+    payload = {'query': {'pages': [good, bad, malicious, {'ns': 0, 'title': 'Not a file'}]}, 'continue': {'gsroffset': 20}}
+    with patch.object(commons, '_open', return_value=io.BytesIO(json.dumps(payload).encode())) as fetch:
+        result = commons.discover(manifest)
+        assert fetch.call_count == 1
+        query = parse_qs(urlsplit(fetch.call_args.args[0]).query)
+        assert urlsplit(fetch.call_args.args[0]).netloc == 'commons.wikimedia.org'
+        assert query['generator'] == ['search'] and query['gsrnamespace'] == ['6'] and query['gsrlimit'] == ['20']
+        assert query['gsrsearch'] == [f'"{FIRST}" OR "USABC2300001"']
+        assert result == {'recordings': 1, 'limited': True, 'candidates': [{'title': 'Fixture.mp3', 'page': PAGE, 'bytes': 5, 'license': LICENSE}]}
+    with patch.object(commons, '_open', return_value=io.BytesIO(b'{"batchcomplete":true}')):
+        assert commons.discover(manifest)['candidates'] == []
+    with patch.object(commons, '_open', return_value=io.BytesIO(b'{"error":{"code":"badsearch"}}')):
+        try:
+            commons.discover(manifest)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('Provider error misreported as empty results')
+    for invalid in [[], [row('" OR evil', 'Invalid', 'USABC2300001')], [row(FIRST, 'Invalid', 'INVALID')],
+                    [row(f'{i:08x}-1234-1234-1234-123456789abc', 'Track', 'USABC2300001') for i in range(21)]]:
+        with patch.object(commons, '_open', side_effect=AssertionError('Network forbidden')):
+            try:
+                commons.discover({'tracks': invalid})
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('Accepted invalid discovery manifest')
+    print('PASS: bounded identifier discovery, deduplication, CC0/origin filtering, no audio downloads, empty/error distinction and invalid inputs')
+    if '--unit-only' not in sys.argv:
+        discovery_route(manifest, good)
+
+
+def discovery_route(manifest, page):
+    token = 'ab' * 32
+    manifest = {**manifest, 'catalog_url': CATALOG}
+    payload = {'url': URL, 'catalog_url': CATALOG, 'discover': True}
+    with patch.object(app, 'SESSION_TOKEN', token), patch.object(app, 'DESKTOP_SPIKE', 'preview-catalog'), \
+         patch.object(app, 'DESKTOP_PREVIEW_CATALOG', True), \
+         patch.object(app, 'fetch_spotify_preview', return_value={'catalog_url': CATALOG}), \
+         patch('musicbrainz_preview.catalog_manifest', return_value=manifest), \
+         patch.object(commons, '_open', return_value=io.BytesIO(json.dumps({'query': {'pages': [page]}}).encode())) as fetch:
+        client = app.app.test_client()
+        base = f'http://127.0.0.1:{app.PORT}'
+        auth = {app.SESSION_HEADER: token}
+        assert client.post('/api/preview', json=payload, base_url=base).status_code == 403
+        assert client.post('/api/preview', json={**payload, 'catalog_url': 'https://evil.invalid/'}, base_url=base, headers=auth).status_code == 422
+        assert fetch.call_count == 0
+        result = client.post('/api/preview', json=payload, base_url=base, headers=auth)
+        assert result.status_code == 200 and result.json['candidates'][0]['page'] == PAGE, result.data
+        assert fetch.call_count == 1
+    print('PASS: authenticated discovery route, mismatched catalog rejected, no audio download')
+
+
+def live_transport():
+    # A short public CC0 pronunciation file, not a catalog-matched song.
+    page = 'https://commons.wikimedia.org/wiki/File:En-us-en_passant.mp3'
+    with tempfile.TemporaryDirectory() as temp:
+        try:
+            paths, evidence = commons.acquire([page], Path(temp), lambda: False)
+        except (URLError, TimeoutError) as exc:
+            print(f'::warning::BLOCKED live Commons transport: {exc}')
+            return
+        assert len(paths) == len(evidence) == 1
+        assert hashlib.sha256(paths[0].read_bytes()).hexdigest() == evidence[0]['sha256']
+        print(f'PASS: live Commons CC0 transport ({evidence[0]["bytes"]} bytes; not a song match)')
 
 
 def main():
@@ -131,4 +204,8 @@ def route(root, payload, manifest, audio):
 
 
 if __name__ == '__main__':
-    main()
+    if '--live' in sys.argv:
+        live_transport()
+    else:
+        discovery()
+        main()

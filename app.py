@@ -2845,6 +2845,16 @@ def api_preview():
     if not valid:
         return jsonify({"error": validation_error}), 400
     try:
+        if DESKTOP_PREVIEW_CATALOG and payload.get("discover") is True:
+            from commons_audio import discover
+            from musicbrainz_preview import CatalogError
+
+            try:
+                manifest = catalog_manifest_for_selection(payload)
+                result = discover(manifest)
+            except ValueError as exc:
+                raise CatalogError(str(exc)) from exc
+            return jsonify({**result, "catalog_url": manifest["catalog_url"]})
         if DESKTOP_PREVIEW_CATALOG and payload.get("manifest") is True:
             from musicbrainz_preview import catalog_manifest
 

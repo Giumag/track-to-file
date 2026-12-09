@@ -345,12 +345,21 @@ function setPreview(data, sourceUrl) {
 }
 
 let catalogTracksController;
+let commonsDiscoverController;
+function resetCommonsDiscovery() {
+  commonsDiscoverController?.abort();
+  $('commonsDiscoverBtn').disabled = false;
+  $('commonsDiscoverStatus').textContent = '';
+  $('commonsCandidates').replaceChildren();
+}
+
 function resetCatalogTracks() {
   if (!previewCatalog) return;
   catalogTracksController?.abort();
   $('catalogExport').classList.add('hidden');
   $('catalogExportStatus').textContent = '';
   $('commonsSources').value = '';
+  resetCommonsDiscovery();
   $('catalogTracks').classList.add('hidden');
   $('catalogTrackList').replaceChildren();
   $('catalogTracksStatus').textContent = '';
@@ -367,6 +376,7 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
   $('catalogExport').classList.add('hidden');
   $('catalogExportStatus').textContent = '';
   $('commonsSources').value = '';
+  resetCommonsDiscovery();
   $('catalogTrackList').replaceChildren();
   $('catalogTracksStatus').textContent = 'Caricamento… / Loading…';
   try {
@@ -388,6 +398,51 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksStatus').textContent = 'Elenco non disponibile / List unavailable: ' + error.message;
   } finally {
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksBtn').disabled = false;
+  }
+});
+
+if (previewCatalog) $('commonsDiscoverBtn').addEventListener('click', async () => {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  resetCommonsDiscovery();
+  const controller = new AbortController();
+  commonsDiscoverController = controller;
+  const current = () => !controller.signal.aborted && currentPreview === preview && urlInput.value.trim() === url;
+  $('commonsDiscoverBtn').disabled = true;
+  $('commonsDiscoverStatus').textContent = 'Ricerca… / Searching…';
+  try {
+    const response = await fetch('/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url, catalog_url: preview.catalog_url, discover: true}), signal: controller.signal});
+    const data = await response.json();
+    if (!current()) return;
+    if (!response.ok) throw Error(data.error || 'Search unavailable');
+    if (data.catalog_url !== preview.catalog_url) throw Error('Catalog changed; refresh preview');
+    for (const candidate of data.candidates) {
+      const li = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = candidate.title + ' · CC0 · ' + Math.ceil(candidate.bytes / 1024) + ' KiB ';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'input-action';
+      add.textContent = 'Seleziona / Select';
+      add.addEventListener('click', () => {
+        if (!current()) return;
+        const field = $('commonsSources');
+        const selected = field.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        if (!selected.includes(candidate.page) && selected.length < 20) field.value = [...selected, candidate.page].join('\n');
+        add.disabled = field.value.split(/\r?\n/).includes(candidate.page);
+      });
+      li.append(label, add);
+      $('commonsCandidates').append(li);
+    }
+    $('commonsDiscoverStatus').textContent = data.candidates.length
+      ? `${data.candidates.length} candidati da verificare / candidates to review` + (data.limited ? ' · risultati limitati / limited results' : '')
+      : 'Nessun candidato in questa ricerca / No candidates in this search';
+  } catch (error) {
+    if (current()) $('commonsDiscoverStatus').textContent = 'Ricerca non disponibile / Search unavailable: ' + error.message;
+  } finally {
+    if (current()) $('commonsDiscoverBtn').disabled = false;
   }
 });
 

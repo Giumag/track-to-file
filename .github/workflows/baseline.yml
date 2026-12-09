@@ -50,10 +50,11 @@ jobs:
           for test in tests/test_*.py tests/browser_smoke_v36.py tests/http_smoke_m1.py; do
             python "$test"
           done
-      - name: Live MusicBrainz public metadata probe (separate evidence)
+      - name: Live public metadata and CC0 transport probes (separate evidence)
         run: |
           python tests/test_m2_musicbrainz_preview.py --live
           python tests/test_m2_catalog_manifest.py --live
+          python tests/test_m2_commons_audio.py --live
       - name: Real Electron read-only desktop smoke (Linux x64)
         run: |
           set -euo pipefail

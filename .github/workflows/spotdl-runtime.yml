@@ -1,0 +1,138 @@
+name: Source-built spotDL desktop runtime
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/spotdl-runtime.yml'
+      - 'spotdl_catalog.py'
+      - 'app.py'
+      - 'tests/spotdl_runtime_m2.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  spotapi-source-build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ecf4ba891a005785101badd0c2a471927b630da1
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - name: Rebuild and verify the exact published source candidate without network
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate/built
+          source=candidate/spotapi-1.2.8.tar.gz
+          curl --fail --location --proto '=https' --max-time 60 --output "$source" https://files.pythonhosted.org/packages/d5/b6/fe67cb2df5545999ae006f7664de00f55af9ebff65783bf8abd727a0ff90/spotapi-1.2.8.tar.gz
+          echo "8535c820522e05e6959742e9e636d52a3c151b37130460ff47a46cae283577a1  $source" | sha256sum --strict -c -
+          printf '%s\n' 'setuptools==82.0.1 --hash=sha256:a59e362652f08dcd477c78bb6e7bd9d80a7995bc73ce773050228a348ce2e5bb' > candidate/build-requirements.txt
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r candidate/build-requirements.txt -d candidate
+          python -m venv candidate/venv
+          candidate/venv/bin/python -m pip install --no-index --no-deps --require-hashes --find-links candidate -r candidate/build-requirements.txt
+          sudo unshare --net -- runuser -u "$(id -un)" -- env SOURCE_DATE_EPOCH=1735689600 candidate/venv/bin/python -m pip wheel --no-deps --no-index --no-build-isolation --wheel-dir candidate/built "$source"
+          python - <<'PYTHON'
+          import hashlib, json
+          from pathlib import Path
+          from tools.spotapi_source_evidence import compare
+          wheel, = Path('candidate/built').glob('spotapi-1.2.8-*.whl')
+          raw = wheel.read_bytes()
+          digest = hashlib.sha256(raw).hexdigest()
+          assert digest == '5671f8857a51d5d5744a890e418c9ece92484ecad84278ed032509aa6497fbb2', 'Source-built artifact changed'
+          report = compare(raw, Path('candidate/spotapi-1.2.8.tar.gz').read_bytes())
+          assert report['exact_package_and_license'], report
+          Path('candidate/built/source-evidence.json').write_text(json.dumps({**report, 'sha256': digest, 'release_approved': False}, indent=2))
+          print('PASS: reproduced source-built universal wheel and verified package/license correspondence')
+          PYTHON
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spotapi-source-candidate
+          path: candidate/built/
+          if-no-files-found: error
+          retention-days: 7
+  native-runtime:
+    needs: spotapi-source-build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, arch: X64}
+          - {os: windows-latest, arch: X64}
+          - {os: macos-15, arch: ARM64}
+          - {os: macos-15-intel, arch: X64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: '1'
+      PIP_NO_INPUT: '1'
+      SPOTDL_CANDIDATE: '4.6.0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ecf4ba891a005785101badd0c2a471927b630da1
+          path: .runtime-audit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13.18'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: spotapi-source-candidate
+          path: .source-wheel
+      - name: Prepare exact source-built runtime lock
+        env:
+          CANDIDATE_OS: ${{ matrix.os }}
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          python - <<'PYTHON'
+          import hashlib, os
+          from pathlib import Path
+          assert os.environ['RUNNER_ARCH'] == os.environ['EXPECTED_ARCH']
+          wheel, = Path('.source-wheel').glob('spotapi-1.2.8-*.whl')
+          digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+          assert digest == '5671f8857a51d5d5744a890e418c9ece92484ecad84278ed032509aa6497fbb2'
+          lock = Path('.runtime-audit/locks/candidate') / (os.environ['CANDIDATE_OS'] + '-python313.txt')
+          old = 'spotapi==1.2.8 --hash=sha256:dc5716b215ef207b97249a70347965981c30102899dbe727b1b5f1e643ba179e'
+          lines = lock.read_text().splitlines()
+          assert lines.count(old) == 1
+          lines.remove(old)
+          Path('runtime-download.txt').write_text('\n'.join(lines) + '\n')
+          Path('runtime-candidate.txt').write_text('\n'.join(lines + ['spotapi==1.2.8 --hash=sha256:' + digest]) + '\n')
+          PYTHON
+      - name: Install only hash-locked wheels into the isolated candidate runtime
+        run: |
+          set -euo pipefail
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r runtime-download.txt -d .source-wheel
+          python -m venv .candidate-venv
+          candidate=.candidate-venv/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then candidate=.candidate-venv/Scripts/python.exe; fi
+          "$candidate" -m pip install --no-index --only-binary=:all: --find-links .source-wheel --require-hashes -r runtime-candidate.txt
+          "$candidate" -m pip check
+      - name: Actual spotDL desktop catalog contract (synthetic metadata, no real service)
+        run: |
+          set -euo pipefail
+          candidate=.candidate-venv/bin/python
+          if [[ "$RUNNER_OS" == Windows ]]; then candidate=.candidate-venv/Scripts/python.exe; fi
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo unshare --net -- runuser -u "$(id -un)" -- "$candidate" tests/spotdl_runtime_m2.py 2>&1 | tee runtime-contract.log
+          else
+            "$candidate" tests/spotdl_runtime_m2.py 2>&1 | tee runtime-contract.log
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: spotdl-runtime-${{ matrix.os }}
+          path: |
+            runtime-candidate.txt
+            runtime-contract.log
+          if-no-files-found: warn
+          retention-days: 7

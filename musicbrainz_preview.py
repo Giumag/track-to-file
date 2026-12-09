@@ -27,7 +27,6 @@ _next_request = 0.0
 
 def catalog_preview(value):
     """Return only a unique explicit MusicBrainz relation; never guess by title."""
-    global _next_request
     url = normalize_spotify_http(value)
     if not is_music_url(url):
         raise SpotifyLinkError("Use a full public Spotify music link (no short links).")
@@ -37,13 +36,24 @@ def catalog_preview(value):
         raise CatalogError("Playlists are not indexed by MusicBrainz.")
     canonical = f"https://open.spotify.com/{kind}/{identifier}"
     query = urlencode({"resource": canonical, "inc": target + "-rels", "fmt": "json"})
-    req = Request("https://musicbrainz.org/ws/2/url?" + query, headers={
+    data = _catalog_json("url?" + query)
+    if data.get("resource") != canonical or not isinstance(data.get("relations"), list):
+        raise CatalogError("Catalog did not return the exact requested link.")
+    return _preview_relation(data, target, kind, canonical)
+
+
+def _catalog_json(path, *, wait=False):
+    global _next_request
+    req = Request("https://musicbrainz.org/ws/2/" + path, headers={
         "User-Agent": "Track-to-File/0.1 (https://github.com/Giumag/track-to-file)",
         "Accept": "application/json",
     })
     with _lock:
-        if time.monotonic() < _next_request:
-            raise CatalogError("Catalog busy; try again in a moment.")
+        delay = _next_request - time.monotonic()
+        if delay > 0:
+            if not wait:
+                raise CatalogError("Catalog busy; try again in a moment.")
+            time.sleep(delay)
         try:
             with build_opener(NoRedirect()).open(req, timeout=10) as response:
                 raw = response.read(MAX_BYTES + 1)
@@ -62,8 +72,12 @@ def catalog_preview(value):
         data = json.loads(raw)
     except (ValueError, UnicodeError) as exc:
         raise CatalogError("Invalid catalog response.") from exc
-    if not isinstance(data, dict) or data.get("resource") != canonical or not isinstance(data.get("relations"), list):
-        raise CatalogError("Catalog did not return the exact requested link.")
+    if not isinstance(data, dict):
+        raise CatalogError("Invalid catalog response.")
+    return data
+
+
+def _preview_relation(data, target, kind, canonical):
     matches = {}
     for relation in data["relations"]:
         if not isinstance(relation, dict) or relation.get("target-type") != target or relation.get("ended") is True:
@@ -82,3 +96,80 @@ def catalog_preview(value):
     mbid, title = next(iter(matches.items()))
     return {"title": title, "type": kind, "thumbnail": "", "source": "musicbrainz",
             "canonical_url": canonical, "catalog_url": f"https://musicbrainz.org/{target}/{mbid}"}
+
+
+MBID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def _text(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 500:
+        raise CatalogError("Incomplete catalog metadata.")
+    return value.strip()
+
+
+def _id(value):
+    if not isinstance(value, str) or not MBID.fullmatch(value):
+        raise CatalogError("Invalid catalog identifier.")
+    return value
+
+
+def _artists(entity):
+    credits = entity.get("artist-credit") or []
+    if not isinstance(credits, list) or not all(isinstance(c, dict) for c in credits):
+        raise CatalogError("Invalid artist credits.")
+    return [_text(c.get("name")) for c in credits]
+
+
+def _row(track, recording, disc, position, album, index):
+    if not isinstance(recording, dict):
+        raise CatalogError("Incomplete recording metadata.")
+    length = track.get("length")
+    if length is None:
+        length = recording.get("length")
+    if length is not None and (type(length) is not int or length <= 0):
+        raise CatalogError("Invalid recording duration.")
+    isrcs = recording.get("isrcs") or []
+    if not isinstance(isrcs, list) or not all(isinstance(s, str) and re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", s) for s in isrcs):
+        raise CatalogError("Invalid recording ISRCs.")
+    return {"recording_mbid": _id(recording.get("id")), "track_mbid": _id(track.get("id")) if album else None,
+            "name": _text(track.get("title")), "artists": _artists(track) or _artists(recording),
+            "album_name": album, "disc_number": disc, "track_number": position, "list_position": index,
+            "duration": length / 1000 if length is not None else None, "isrcs": sorted(set(isrcs))}
+
+
+def catalog_manifest(preview):
+    """Resolve an already validated preview to ordered metadata, never to audio URLs."""
+    kind = preview.get("type")
+    target = {"track": "recording", "album": "release"}.get(kind)
+    if not target:
+        raise CatalogError("Track lists require an exact track or album link.")
+    match = re.fullmatch(r"https://musicbrainz\.org/" + target + r"/(" + MBID.pattern + r")", preview.get("catalog_url", ""))
+    if not match or preview.get("source") != "musicbrainz":
+        raise CatalogError("Invalid catalog preview.")
+    mbid = match[1]
+    inc = "artist-credits+isrcs" if kind == "track" else "recordings+artist-credits+isrcs+media"
+    data = _catalog_json(target + "/" + mbid + "?" + urlencode({"inc": inc, "fmt": "json"}), wait=True)
+    if data.get("id") != mbid:
+        raise CatalogError("Catalog identifier mismatch.")
+    if kind == "track":
+        rows = [_row(data, data, None, None, None, 1)]
+    else:
+        album = _text(data.get("title"))
+        media = data.get("media")
+        if not isinstance(media, list) or not media:
+            raise CatalogError("Release has no track list.")
+        rows = []
+        for disc, medium in enumerate(media, 1):
+            if not isinstance(medium, dict) or medium.get("position") != disc:
+                raise CatalogError("Incomplete or unordered release media.")
+            tracks = medium.get("tracks")
+            if not isinstance(tracks, list) or not tracks or medium.get("track-count") != len(tracks):
+                raise CatalogError("Incomplete release track list.")
+            for position, track in enumerate(tracks, 1):
+                if not isinstance(track, dict) or track.get("position") != position or len(rows) >= 500:
+                    raise CatalogError("Incomplete, unordered or oversized track list.")
+                rows.append(_row(track, track.get("recording"), disc, position, album, len(rows) + 1))
+        if len({r["track_mbid"] for r in rows}) != len(rows):
+            raise CatalogError("Duplicate release track identifier.")
+    return {"source": "musicbrainz", "canonical_url": preview["canonical_url"], "catalog_url": preview["catalog_url"],
+            "title": _text(data.get("title")), "tracks": rows, "track_count": len(rows)}

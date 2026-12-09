@@ -60,7 +60,7 @@ DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
 DESKTOP_FIXTURE_JOB = "deca0de00001"
 DESKTOP_LOCAL_EXPORT = DESKTOP_SPIKE == "local-export"
 LOCAL_EXPORT_TOKEN = os.environ.pop("TTF_LOCAL_EXPORT_TOKEN", None)
-if DESKTOP_LOCAL_EXPORT and (not LOCAL_EXPORT_TOKEN or not re.fullmatch(r"[0-9a-f]{64}", LOCAL_EXPORT_TOKEN) or LOCAL_EXPORT_TOKEN == SESSION_TOKEN):
+if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and (not LOCAL_EXPORT_TOKEN or not re.fullmatch(r"[0-9a-f]{64}", LOCAL_EXPORT_TOKEN) or LOCAL_EXPORT_TOKEN == SESSION_TOKEN):
     raise RuntimeError("Invalid local export capability.")
 LOCAL_EXPORT_JOB = "local-export"
 
@@ -133,7 +133,7 @@ def reject_external_requests():
         return jsonify({"error": "Sessione non autorizzata."}), 403
 
     if request.path in {"/api/local-export", "/api/local-export/cancel"}:
-        if DESKTOP_LOCAL_EXPORT and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
+        if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and LOCAL_EXPORT_TOKEN and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
             return None
         return jsonify({"error": "Local export is restricted to the desktop parent."}), 403
     if DESKTOP_EXPORT_TEST and (
@@ -2845,6 +2845,10 @@ def api_preview():
     if not valid:
         return jsonify({"error": validation_error}), 400
     try:
+        if DESKTOP_PREVIEW_CATALOG and payload.get("manifest") is True:
+            from musicbrainz_preview import catalog_manifest
+
+            return jsonify(catalog_manifest(fetch_spotify_preview(spotify_url)))
         if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
             return jsonify(fetch_spotify_preview(spotify_url, refresh=payload.get("refresh") is True))
         return jsonify(fetch_spotify_preview(spotify_url))
@@ -3176,10 +3180,76 @@ def local_export_plan(payload):
     return files, destination, payload["format"]
 
 
+def catalog_export_files(manifest, sources):
+    """Associate explicitly selected MP3s by recording ID or ISRC and duration.
+
+    This checks metadata consistency, not acoustic identity or ownership.
+    Repeated recordings in a release intentionally produce repeated outputs.
+    """
+    from mutagen.mp3 import MP3
+    from musicbrainz_preview import MBID
+
+    rows = manifest["tracks"]
+    if not rows or len(rows) > 500:
+        raise ValueError("Invalid catalog track list.")
+    by_recording = {}
+    for path in sources:
+        audio = MP3(path)
+        tags = audio.tags
+        if tags is None:
+            raise ValueError(f"Missing identity tags: {path.name}")
+        ufid = tags.get("UFID:http://musicbrainz.org")
+        recording = ufid.data.decode("ascii") if ufid is not None else None
+        if recording is not None and not MBID.fullmatch(recording):
+            raise ValueError(f"Invalid recording identifier: {path.name}")
+        isrc = set(str(s).upper() for s in tags["TSRC"].text) if "TSRC" in tags else set()
+        if any(not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", code) for code in isrc):
+            raise ValueError(f"Invalid ISRC: {path.name}")
+        identities = {row["recording_mbid"] for row in rows if
+                      (recording == row["recording_mbid"] if recording is not None
+                       else bool(isrc) and isrc.issubset(row["isrcs"]))}
+        if len(identities) != 1:
+            raise ValueError(f"Missing or ambiguous recording match: {path.name}")
+        identity = identities.pop()
+        for row in rows:
+            if row["recording_mbid"] != identity:
+                continue
+            if isrc and row["isrcs"] and not isrc.issubset(row["isrcs"]):
+                raise ValueError(f"Conflicting ISRC: {path.name}")
+            if row["duration"] is None or abs(audio.info.length - row["duration"]) > 2:
+                raise ValueError(f"Recording duration mismatch: {path.name}")
+        if identity in by_recording:
+            raise ValueError(f"Multiple selected files match one recording: {path.name}")
+        by_recording[identity] = path
+    if set(by_recording) != {row["recording_mbid"] for row in rows}:
+        raise ValueError("Select one matching MP3 for every distinct recording.")
+    return {f"{index:03d} - {safe_filename_component(row['name'])}.mp3": by_recording[row["recording_mbid"]]
+            for index, row in enumerate(rows, 1)}
+
+
+def catalog_export_plan(payload):
+    from musicbrainz_preview import catalog_manifest
+    from mutagen import MutagenError
+
+    files, destination, fmt = local_export_plan(payload)
+    url, expected = payload.get("url"), payload.get("catalog_url")
+    if not isinstance(url, str) or not isinstance(expected, str) or not validate_spotify_input(url)[0]:
+        raise ValueError("Invalid catalog selection.")
+    preview = fetch_spotify_preview(url)
+    if preview.get("catalog_url") != expected:
+        raise ValueError("Catalog selection changed; refresh the track list.")
+    try:
+        files = catalog_export_files(catalog_manifest(preview), files.values())
+    except (MutagenError, UnicodeError) as exc:
+        raise ValueError("Unreadable audio or identity tags.") from exc
+    return files, destination, fmt
+
+
 @app.post("/api/local-export")
 def api_local_export():
     try:
-        files, destination, fmt = local_export_plan(request.get_json(silent=True))
+        payload = request.get_json(silent=True)
+        files, destination, fmt = catalog_export_plan(payload) if DESKTOP_PREVIEW_CATALOG else local_export_plan(payload)
     except (ValueError, TypeError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
     ffmpeg = shutil.which("ffmpeg")
@@ -3554,7 +3624,7 @@ if __name__ == "__main__":
             def parent_lifetime():
                 global desktop_export_closing
                 sys.stdin.buffer.read()
-                if DESKTOP_EXPORT_TEST or DESKTOP_LOCAL_EXPORT:
+                if DESKTOP_EXPORT_TEST or DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG:
                     # Reject new exports atomically, then let accepted work finish.
                     with exports_lock:
                         desktop_export_closing = True

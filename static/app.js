@@ -339,10 +339,74 @@ function setPreview(data, sourceUrl) {
   }
   previewCard.classList.remove('hidden');
   previewCard.classList.toggle('no-cover', !data.thumbnail);
+  resetCatalogTracks();
+  if (previewCatalog && ['track', 'album'].includes(data.type)) $('catalogTracks').classList.remove('hidden');
   renderLayoutPreview();
 }
 
+let catalogTracksController;
+function resetCatalogTracks() {
+  if (!previewCatalog) return;
+  catalogTracksController?.abort();
+  $('catalogExport').classList.add('hidden');
+  $('catalogExportStatus').textContent = '';
+  $('catalogTracks').classList.add('hidden');
+  $('catalogTrackList').replaceChildren();
+  $('catalogTracksStatus').textContent = '';
+  $('catalogTracksBtn').disabled = false;
+}
+
+if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url) return;
+  const controller = new AbortController();
+  catalogTracksController = controller;
+  $('catalogTracksBtn').disabled = true;
+  $('catalogExport').classList.add('hidden');
+  $('catalogExportStatus').textContent = '';
+  $('catalogTrackList').replaceChildren();
+  $('catalogTracksStatus').textContent = 'Caricamento… / Loading…';
+  try {
+    const response = await fetch('/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url, manifest: true}), signal: controller.signal});
+    const data = await response.json();
+    if (controller.signal.aborted || currentPreview !== preview || urlInput.value.trim() !== url) return;
+    if (!response.ok) throw Error(data.error || 'Catalog unavailable');
+    if (data.catalog_url !== preview.catalog_url) throw Error('Catalog changed; refresh preview');
+    for (const track of data.tracks) {
+      const li = document.createElement('li');
+      const number = track.disc_number ? `${track.disc_number}-${track.track_number} · ` : '';
+      li.textContent = number + track.name + (track.artists.length ? ' — ' + track.artists.join(', ') : '');
+      $('catalogTrackList').append(li);
+    }
+    $('catalogTracksStatus').textContent = `${data.track_count} · MusicBrainz · Solo metadati / Metadata only`;
+    if (window.trackToFileLocal?.convertCatalog) $('catalogExport').classList.remove('hidden');
+  } catch (error) {
+    if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksStatus').textContent = 'Elenco non disponibile / List unavailable: ' + error.message;
+  } finally {
+    if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksBtn').disabled = false;
+  }
+});
+
+if (previewCatalog) $('catalogExportBtn').addEventListener('click', async () => {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  const button = $('catalogExportBtn');
+  button.disabled = true;
+  $('catalogExportStatus').textContent = 'Seleziona i file e conferma / Select files and confirm';
+  try {
+    const result = await window.trackToFileLocal.convertCatalog($('catalogExportFormat').value, url, preview.catalog_url);
+    if (currentPreview === preview && currentPreviewUrl === url)
+      $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
+  } catch (error) {
+    if (currentPreview === preview) $('catalogExportStatus').textContent = 'Errore / Error: ' + error.message;
+  } finally { button.disabled = false; }
+});
+
 function clearPreview() {
+  resetCatalogTracks();
   currentPreview = null;
   currentPreviewUrl = '';
   previewCard.classList.add('hidden');

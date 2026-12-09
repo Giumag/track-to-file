@@ -63,6 +63,20 @@ build_library() (
     make install
 )
 build_library libogg-1.3.6
+if [[ $(uname -s) == Darwin ]]; then
+    # libvorbis 1.3.7 passes an obsolete CPU subtype flag to modern Apple ld.
+    # Keep the verified original tarball and record this build-only adjustment.
+    python3 - "$work/libvorbis-1.3.7/configure" <<'PYTHON'
+import sys
+from pathlib import Path
+path = Path(sys.argv[1])
+source = path.read_text()
+flag = " -force_cpusubtype_ALL"
+assert source.count(flag) == 3, "Unexpected libvorbis configure source"
+path.write_text(source.replace(flag, ""))
+print("Removed three obsolete Darwin CPU subtype flags from libvorbis configure")
+PYTHON
+fi
 build_library libvorbis-1.3.7 --with-ogg="$prefix"
 build_library opus-1.6.1 --disable-extra-programs --disable-doc
 build_library lame-4.0 --disable-frontend --disable-decoder

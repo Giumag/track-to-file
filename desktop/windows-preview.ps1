@@ -28,12 +28,16 @@ $key = Join-Path $downloads.FullName 'python-release-key.asc'
 Invoke-WebRequest "$pythonUrl.asc" -OutFile $signature
 Invoke-WebRequest 'https://keybase.io/stevedower/pgp_keys.asc?fingerprint=7ed10b6531d7c8e1bc296021fc624643487034e5' -OutFile $key
 $gpg = (Get-Command gpg.exe -CommandType Application | Select-Object -First 1).Source
-$gnupg = New-Item -ItemType Directory -Path (Join-Path $downloads.FullName 'gnupg')
-$gpgOptions = @('--no-options', '--homedir', $gnupg.FullName, '--batch', '--no-auto-key-retrieve')
-& $gpg @gpgOptions --import $key
-if ($LASTEXITCODE -ne 0) { throw 'CPython release key import failed' }
-$status = @(& $gpg @gpgOptions --status-fd 1 --verify $signature $python)
-$verifyExit = $LASTEXITCODE
+New-Item -ItemType Directory -Path (Join-Path $downloads.FullName 'gnupg') | Out-Null
+# Git for Windows GnuPG can use MSYS paths. Relative paths also work with native GnuPG.
+Push-Location -LiteralPath $downloads.FullName
+try {
+    $gpgOptions = @('--no-options', '--homedir', './gnupg', '--batch', '--no-auto-key-retrieve')
+    & $gpg @gpgOptions --import ./python-release-key.asc
+    if ($LASTEXITCODE -ne 0) { throw 'CPython release key import failed' }
+    $status = @(& $gpg @gpgOptions --status-fd 1 --verify ./python.zip.asc ./python.zip)
+    $verifyExit = $LASTEXITCODE
+} finally { Pop-Location }
 $status | Write-Host
 $valid = @($status | Where-Object { $_ -match '^\[GNUPG:\] VALIDSIG ' })
 $bad = @($status | Where-Object { $_ -match '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY)\b' })

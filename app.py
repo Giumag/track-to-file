@@ -4,6 +4,7 @@ import concurrent.futures
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import shutil
@@ -1209,23 +1210,39 @@ def canonical_track_url(value: Any) -> str:
     return ""
 
 
-def load_spotdl_manifest(path: Path) -> list[dict[str, Any]]:
+def load_spotdl_manifest(path: Path, *, strict=False) -> list[dict[str, Any]]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        if strict:
+            with path.open("rb") as handle:
+                raw = handle.read(5 * 1024 * 1024 + 1)
+            if len(raw) > 5 * 1024 * 1024:
+                raise ValueError("spotDL manifest is too large.")
+            payload = json.loads(raw.decode("utf-8"))
+        else:
+            payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Manifest Spotify non leggibile: {exc}") from exc
     if not isinstance(payload, list):
         raise RuntimeError("Il manifest Spotify non contiene una lista di tracce.")
+    if strict and not 1 <= len(payload) <= 500:
+        raise ValueError("Invalid spotDL manifest size (1–500 tracks).")
     tracks: list[dict[str, Any]] = []
     for item in payload:
         if not isinstance(item, dict):
             continue
         url = canonical_track_url(item.get("url"))
+        if strict and (not isinstance(item.get("url"), str) or
+                       not re.fullmatch(r"https://open\.spotify\.com/track/[A-Za-z0-9]+", item["url"])):
+            raise ValueError("Invalid Spotify track URL in spotDL manifest.")
         if not url:
             continue
+        if strict and item.get("list_length") is not None and (type(item["list_length"]) is not int or item["list_length"] < 0):
+            raise ValueError("Invalid spotDL manifest list length.")
         row = dict(item)
         row["url"] = url
         tracks.append(row)
+    if strict and (len(tracks) != len(payload) or manifest_declared_count(tracks) != len(tracks)):
+        raise ValueError("Incomplete or invalid spotDL manifest (1–500 tracks).")
     return tracks
 
 
@@ -3329,6 +3346,132 @@ def local_export_plan(payload):
     return files, destination, payload["format"]
 
 
+def spotdl_export_manifest(path):
+    """Consume the original spotDL save format, without executing embedded source URLs."""
+    if not isinstance(path, str) or not Path(path).is_absolute():
+        raise ValueError("Select an absolute spotDL manifest path.")
+    file = Path(path).resolve(strict=True)
+    if file.suffix.lower() != ".spotdl" or not file.is_file():
+        raise ValueError("Select a .spotdl manifest file.")
+    try:
+        songs = load_spotdl_manifest(file, strict=True)
+    except (RuntimeError, UnicodeError) as exc:
+        raise ValueError("Unreadable or invalid spotDL manifest.") from exc
+
+    def text(value):
+        if not isinstance(value, str) or len(value) > 1000 or any(ord(c) < 32 for c in value):
+            raise ValueError("Invalid text in spotDL manifest.")
+        return value.strip()
+
+    playlist_url = songs[0].get("list_url")
+    if (isinstance(playlist_url, str) and playlist_url.startswith("https://open.spotify.com/playlist/") and
+            all(song.get("list_url") == playlist_url for song in songs) and any(song.get("list_position") is not None for song in songs)):
+        positions = [song.get("list_position") for song in songs]
+        if any(type(pos) is not int for pos in positions) or sorted(positions) != list(range(1, len(songs) + 1)):
+            raise ValueError("Incomplete or invalid playlist positions in spotDL manifest.")
+        songs.sort(key=lambda song: song["list_position"])
+    rows = []
+    collection_urls, collection_names = set(), set()
+    for position, song in enumerate(songs, 1):
+        name = text(song.get("name"))
+        list_url = text(song.get("list_url") or "")
+        if list_url:
+            if not re.fullmatch(r"https://open\.spotify\.com/(?:album|playlist|artist)/[A-Za-z0-9]+", list_url):
+                raise ValueError("Invalid collection URL in spotDL manifest.")
+            collection_urls.add(list_url)
+        list_name = text(song.get("list_name") or "")
+        if list_name:
+            collection_names.add(list_name)
+        duration = song.get("duration")
+        if not name or type(duration) not in (int, float) or not 0 < duration <= 86400 or not math.isfinite(duration):
+            raise ValueError("Missing or invalid track title or duration.")
+        row = dict(url=song["url"], name=name, duration=duration, list_position=position)
+        isrc = text(song.get("isrc") or "").upper()
+        if isrc and not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", isrc):
+            raise ValueError("Invalid ISRC in spotDL manifest.")
+        row["isrcs"] = [isrc] if isrc else []
+        for field in ("artists", "album_artist", "genres"):
+            value = song.get(field) or []
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, list) or len(value) > 100:
+                raise ValueError("Invalid artist or genre list.")
+            row[field] = [text(item) for item in value]
+        for field in ("album_name", "date"):
+            row[field] = text(song.get(field) or "")
+        for field in ("track_number", "disc_number", "disc_count", "tracks_count", "year"):
+            value = song.get(field)
+            if value is not None and (type(value) is not int or not 0 <= value <= 99999):
+                raise ValueError("Invalid numeric metadata in spotDL manifest.")
+            row[field] = value
+        if type(song.get("explicit")) is bool:
+            row["explicit"] = song["explicit"]
+        rows.append(row)
+    # A save can contain several queries. Only use a collection identity when all
+    # rows explicitly agree; never synthesize Spotify collection IDs.
+    identity = "spotdl-manifest:" + hashlib.sha256(json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    collection = next(iter(collection_urls)) if len(collection_urls) == 1 and all(song.get("list_url") in collection_urls for song in songs) else None
+    if collection is None and len(rows) == 1:
+        collection = rows[0]["url"]
+    title = next(iter(collection_names)) if collection and len(collection_names) == 1 else file.stem
+    return dict(source="spotdl", title=title, canonical_url=collection or identity,
+                catalog_url=identity, entity_type=detect_spotify_type(collection) if collection else "music", tracks=rows)
+
+
+def spotdl_export_files(manifest, sources):
+    """Use v3.7 track URL / ISRC identities, with strict duration and conflict checks."""
+    from mutagen.mp3 import MP3
+
+    rows = manifest["tracks"]
+    by_url = {}
+    for path in sources:
+        audio = MP3(path)
+        tags = audio.tags
+        if tags is None:
+            raise ValueError(f"Missing identity tags: {path.name}")
+        url = tags.get("WOAS")
+        url = str(url.url) if url else ""
+        isrcs = {str(code).upper() for code in tags["TSRC"].text} if "TSRC" in tags else set()
+        if url and not re.fullmatch(r"https://open\.spotify\.com/track/[A-Za-z0-9]+", url):
+            raise ValueError(f"Invalid Spotify identity: {path.name}")
+        if any(not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", code) for code in isrcs):
+            raise ValueError(f"Invalid ISRC: {path.name}")
+        identities = {row["url"] for row in rows if (row["url"] == url if url else
+                      bool(isrcs) and isrcs.issubset(row["isrcs"]))}
+        if len(identities) != 1:
+            raise ValueError(f"Missing or ambiguous Spotify track match: {path.name}")
+        identity = identities.pop()
+        if identity in by_url:
+            raise ValueError(f"Multiple selected files match one track: {path.name}")
+        for row in rows:
+            if row["url"] != identity:
+                continue
+            if isrcs and row["isrcs"] and not isrcs.issubset(row["isrcs"]):
+                raise ValueError(f"Conflicting ISRC: {path.name}")
+            if abs(audio.info.length - row["duration"]) > 2:
+                raise ValueError(f"Track duration mismatch: {path.name}")
+        by_url[identity] = path
+    if set(by_url) != {row["url"] for row in rows}:
+        raise ValueError("Select one matching MP3 for every distinct Spotify track.")
+    return {f"{index:03d} - {safe_filename_component(row['name'])}.mp3": by_url[row["url"]]
+            for index, row in enumerate(rows, 1)}
+
+
+def spotdl_export_plan(payload):
+    from mutagen import MutagenError
+
+    files, destination, fmt = local_export_plan(payload)
+    manifest = spotdl_export_manifest(payload["manifest_path"])
+    try:
+        files = spotdl_export_files(manifest, files.values())
+    except (MutagenError, UnicodeError) as exc:
+        raise ValueError("Unreadable audio or identity tags.") from exc
+    metadata = catalog_export_metadata(files, manifest)
+    for row in metadata.values():
+        row["spotify_manifest_url"] = row["url"]
+    return files, destination, fmt, metadata, manifest
+
+
 def catalog_export_files(manifest, sources):
     """Associate explicitly selected MP3s by recording ID or ISRC and duration.
 
@@ -3415,6 +3558,7 @@ def catalog_layout_plan(payload, destination, files, metadata, manifest):
     if not isinstance(layout, str) or layout not in OUTPUT_LAYOUTS:
         raise ValueError("Invalid output layout.")
     plan = choose_download_plan(manifest["canonical_url"], manifest["title"],
+                                manifest["entity_type"] if manifest.get("source") == "spotdl" else
                                 "album" if manifest["catalog_url"].startswith("https://musicbrainz.org/release/") else "track",
                                 destination, layout, export_format=fmt)
     folder = plan["archive_root"]
@@ -3432,6 +3576,8 @@ def catalog_layout_plan(payload, destination, files, metadata, manifest):
         track, disc = row.get("track_number"), row.get("disc_number") or 1
         multi = disc > 1 or (row.get("disc_count") or 1) > 1
         prefix = (f"{disc}-{track:02d} " if multi else f"{track:02d} ") if track else ""
+        if manifest.get("source") == "spotdl":
+            prefix = f"{row['list_position']:03d} - "
         stem = safe_filename_component(prefix + row["name"])
         if stem.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
             stem = "_" + stem
@@ -3497,13 +3643,17 @@ def api_local_export():
         plan = None
         if isinstance(payload, dict) and "reuse" in payload and (type(payload["reuse"]) is not bool or "layout" not in payload):
             raise ValueError("Invalid reuse option.")
-        if isinstance(payload, dict) and "layout" in payload and (not isinstance(payload["layout"], str) or payload["layout"] not in OUTPUT_LAYOUTS or not DESKTOP_PREVIEW_CATALOG or "catalog_url" not in payload):
+        if isinstance(payload, dict) and "layout" in payload and (not isinstance(payload["layout"], str) or payload["layout"] not in OUTPUT_LAYOUTS or not DESKTOP_PREVIEW_CATALOG or not ({"catalog_url", "manifest_path"} & payload.keys())):
             raise ValueError("Invalid catalog output layout.")
         if isinstance(payload, dict) and "refresh_tags" in payload and (type(payload["refresh_tags"]) is not bool or
                 (payload["refresh_tags"] and (payload.get("format") != "mp3" or payload.get("reuse") is not True or "layout" not in payload))):
             raise ValueError("Invalid tag refresh option.")
         online = isinstance(payload, dict) and "commons_urls" in payload
-        if online:
+        if isinstance(payload, dict) and "manifest_path" in payload:
+            if not DESKTOP_PREVIEW_CATALOG or online or "url" in payload or "catalog_url" in payload or "layout" not in payload or payload.get("refresh_tags"):
+                raise ValueError("Invalid spotDL manifest export.")
+            files, destination, fmt, metadata, manifest = spotdl_export_plan(payload)
+        elif online:
             from commons_audio import titles
             if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload or not all(isinstance(payload.get(k), str) for k in ("url", "catalog_url")):
                 raise ValueError("Invalid online catalog export.")

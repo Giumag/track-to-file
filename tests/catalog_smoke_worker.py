@@ -34,6 +34,12 @@ def main():
     tags.add(TSRC(encoding=3, text=['USABC2300001']))
     tags.save(source)
     audio = source.read_bytes()
+    song = dict(url='https://open.spotify.com/track/Fixture123', name='First', artists=['Artist'],
+                album_artist='Various Artists', album_name='Album', duration=1, isrc='USABC2300001',
+                track_number=1, disc_number=1, list_url='https://open.spotify.com/playlist/Fixture123',
+                list_name='Native playlist', list_length=2)
+    (root / 'Fixture.spotdl').write_text(json.dumps([{**song, 'list_position': 1},
+                                                   {**song, 'list_position': 2}]), encoding='utf-8')
     recording = {**REC, 'length': 1000}
     catalog = release()
     catalog['artist-credit'][0]['artist'] = {'id': ID}

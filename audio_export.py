@@ -185,6 +185,9 @@ def apply_text_tags(tags, song):
     put(TDRC, song.get('date') or song.get('year'))
     put(TCON, song.get('genres'))
     put(TSRC, song.get('isrc'))
+    if song.get('spotify_manifest_url'):
+        from mutagen.id3 import WOAS
+        tags.setall('WOAS', [WOAS(url=song['spotify_manifest_url'])])
 
 
 def refresh_mp3_tags(path: Path, song: dict, *, expected_sha256=None, ffmpeg=None) -> str | None:

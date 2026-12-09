@@ -153,10 +153,16 @@ function installLocalMenu(origin) {
     try { await request('/cancel', {}); return true; }
     catch (error) { cancelPending = false; throw error; }
   };
-  const convert = async (format, catalog = null, bitrate = 'auto', retry = false) => {
+  const convert = async (format, catalog = null, bitrate = 'auto', retry = false, importManifest = false) => {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
+      if (importManifest) {
+        const selected = await localDialogs.showOpenDialog(win, {properties: ['openFile'], filters: [{name: 'spotDL', extensions: ['spotdl']}]});
+        if (selected.canceled || stopping) return 'canceled';
+        if (selected.filePaths.length !== 1) throw Error(t('Select one spotDL manifest.'));
+        catalog = {manifest_path: selected.filePaths[0], layout: 'content', reuse: true};
+      }
       const online = catalog?.commons_urls;
       const files = online ? null : retry ? {filePaths: lastCatalog.files} : await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
       if (files?.canceled || stopping) return 'canceled';
@@ -164,7 +170,7 @@ function installLocalMenu(origin) {
       if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
         message: online ? t('Acquire {count} CC0 MP3 file(s) from Commons and convert to {format}?', {count: online.length, format: format.toUpperCase()}) : t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
-        detail: (format === 'mp3' ? t(bitrate === 'auto' ? (catalog ? 'MP3 Auto: no audio re-encoding; catalog tags updated.' : 'MP3 Auto: preserve the original bytes.') : 'MP3 re-encoding does not improve the source quality.') + (bitrate === 'auto' ? '' : ' ' + bitrate) + '\n' : '') + (catalog ? catalog.catalog_url + '\n' + t('Folder layout') + ': ' + t(catalog.layout) + '\n' + (catalog.refresh_tags ? t('Update tags in verified MP3 outputs without audio re-encoding.') + '\n' : '') : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
+        detail: (format === 'mp3' ? t(bitrate === 'auto' ? (catalog ? 'MP3 Auto: no audio re-encoding; catalog tags updated.' : 'MP3 Auto: preserve the original bytes.') : 'MP3 re-encoding does not improve the source quality.') + (bitrate === 'auto' ? '' : ' ' + bitrate) + '\n' : '') + (catalog ? (catalog.manifest_path || catalog.catalog_url) + '\n' + t('Folder layout') + ': ' + t(catalog.layout) + '\n' + (catalog.refresh_tags ? t('Update tags in verified MP3 outputs without audio re-encoding.') + '\n' : '') : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
       const payload = { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, bitrate, ...(catalog || {}) };
       job = {status: 'preparing', format, total: 0, completed: 0, reused: 0, errors: [], events: []};
@@ -201,6 +207,7 @@ function installLocalMenu(origin) {
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: t('File'), submenu: [
       { label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
+      ...(previewCatalog ? [{ id: 'import-spotdl', label: t('Import spotDL manifest…'), submenu: formats.map(format => ({ id: 'import-spotdl-' + format, label: format.toUpperCase(), click: () => void convert(format, null, 'auto', false, true) })) }] : []),
       { label: t('Cancel export after current file'), click: async () => {
         try { await cancel(); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
       } },

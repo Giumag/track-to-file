@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
+const { Menu } = require('electron');
 const PAGE = 'https://commons.wikimedia.org/wiki/File:Fixture.mp3';
 module.exports = function catalogSmoke(root) {
   const source = path.join(root, 'Fixture.mp3');
@@ -15,7 +16,7 @@ module.exports = function catalogSmoke(root) {
   const dialogs = {
     async showOpenDialog(_win, options) {
       picks++;
-      return {canceled: false, filePaths: [options.filters ? source : output]};
+      return {canceled: false, filePaths: [options.filters?.[0]?.extensions?.includes('spotdl') ? path.join(root, 'Fixture.spotdl') : options.filters ? source : output]};
     },
     async showMessageBox(_win, options) {
       if (options.type === 'question') {
@@ -231,6 +232,28 @@ module.exports = function catalogSmoke(root) {
     assert.equal(approvals.length, 0);
     assert.equal(hash(), original);
     console.log('PASS: real Electron artist release selection and two ordered FLAC outputs (fixture catalog and dialogs)');
+    const item = Menu.getApplicationMenu().getMenuItemById('import-spotdl-flac');
+    assert.ok(item);
+    const beforeImport = fs.readdirSync(output).length;
+    for (const approval of [0, 1]) {
+      approvals.push(approval);
+      item.click(item, win, {});
+      for (let i=0; i<500; i++) {
+        if (!(await evaluate('window.trackToFileLocal.exportJob()')).busy) break;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      assert.equal((await evaluate('window.trackToFileLocal.exportJob()')).busy, false);
+      assert.ifError(error ? Error(error) : null);
+      assert.equal(approvals.length, 0);
+      assert.equal(fs.readdirSync(output).length, beforeImport + approval);
+    }
+    const imported = await request();
+    assert.equal(imported.status, 'done');
+    assert.equal(imported.completed, 2);
+    assert.deepEqual(fs.readdirSync(imported.folder).sort(), ['001 - First.flac', '002 - First.flac']);
+    assert.equal((await evaluate('window.trackToFileLocal.library()')).entries.length, 3);
+    assert.equal(hash(), original);
+    console.log('PASS: real Electron native spotDL manifest import, consent cancellation, ordered repeat and source preservation');
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
   }};
 };

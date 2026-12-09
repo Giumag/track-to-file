@@ -45,6 +45,8 @@ const italian = {
   'Export partial': 'Conversione parziale', 'Export error': 'Conversione non riuscita',
   'Local export': 'Conversione locale',
   'Convert local MP3s…': 'Converti MP3 locali…',
+  'Import spotDL manifest…': 'Importa manifest spotDL…',
+  'Select one spotDL manifest.': 'Seleziona un solo manifest spotDL.',
   'Cancel export after current file': 'Annulla dopo il file corrente',
   'Keep open': 'Mantieni aperto', 'Finish and close': 'Completa e chiudi',
   'Finish any accepted export before closing?': 'Completare le conversioni già avviate prima di chiudere?'

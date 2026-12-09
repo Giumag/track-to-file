@@ -46,7 +46,11 @@ def main():
 
     def open_url(url):
         if url.startswith('https://commons.wikimedia.org/w/api.php?'):
-            assert parse_qs(urlsplit(url).query)['titles'] == ['File:Fixture.mp3']
+            query = parse_qs(urlsplit(url).query)
+            if query.get('generator') == ['search']:
+                assert query['gsrsearch'] == [f'"{ID}" OR "USABC2300001"']
+            else:
+                assert query['titles'] == ['File:Fixture.mp3']
             info = dict(url=MEDIA, size=len(audio), sha1=hashlib.sha1(audio).hexdigest(), mime='audio/mpeg',
                         extmetadata={'LicenseUrl': {'value': 'https://creativecommons.org/publicdomain/zero/1.0/'}, 'LicenseShortName': {'value': 'CC0'}})
             return io.BytesIO(json.dumps({'query': {'pages': [{'ns': 6, 'title': 'File:Fixture.mp3', 'imageinfo': [info]}]}}).encode())

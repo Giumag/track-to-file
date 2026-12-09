@@ -95,7 +95,7 @@ if ($AudioCandidateRoot) {
         Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination (Join-Path $build.FullName "ffmpeg-$notice")
     }
 }
-foreach ($file in @('app.py','audio_export.py','track_matcher.py','user_state.py','instance_lock.py','provider_environment.py','spotify_links.py','VERSION','LICENSE','THIRD_PARTY_NOTICES.md','static','templates')) {
+foreach ($file in @('app.py','audio_export.py','track_matcher.py','user_state.py','instance_lock.py','provider_environment.py','spotify_links.py','musicbrainz_preview.py','commons_audio.py','VERSION','LICENSE','THIRD_PARTY_NOTICES.md','static','templates')) {
     Copy-Item -LiteralPath (Join-Path $source $file) -Destination $app.FullName -Recurse
 }
 $desktop = New-Item -ItemType Directory -Path (Join-Path $app.FullName 'desktop')
@@ -115,9 +115,14 @@ if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed' }
 if ($LASTEXITCODE -ne 0) { throw 'Bundled conversion regression failed' }
 $exe = Join-Path $package 'Track to File.exe'
 $env:TTF_SMOKE_SCREENSHOT = Join-Path $build.FullName 'window.png'
-foreach ($mode in @('window', 'local-menu')) {
+foreach ($mode in @('window', 'local-menu', 'unified')) {
     $launchArgs = @('--smoke')
     if ($mode -eq 'local-menu') { $launchArgs += '--smoke-local-menu'; $env:TTF_SMOKE_SCREENSHOT = Join-Path $build.FullName 'local-window.png' }
+    if ($mode -eq 'unified') {
+        $launchArgs += '--smoke-persistent-profile'
+        $env:TTF_SMOKE_PROFILE = (New-Item -ItemType Directory -Path (Join-Path $build.FullName 'unified-smoke-profile')).FullName
+        Remove-Item Env:TTF_SMOKE_SCREENSHOT -ErrorAction SilentlyContinue
+    }
     $stdout = Join-Path $build.FullName "$mode.log"
     $stderr = Join-Path $build.FullName "$mode-stderr.log"
     $proc = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $build.FullName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
@@ -125,6 +130,10 @@ foreach ($mode in @('window', 'local-menu')) {
     Get-Content -LiteralPath $stderr
     if ($proc.ExitCode -ne 0) { throw "Packaged smoke failed: $mode" }
     $marker = if ($mode -eq 'window') { 'PASS: real Electron window, worker EOF and temporary cleanup on window close' } else { 'PASS: native local menu accepted export drained on close; retained outputs and original hashes verified' }
+    if ($mode -eq 'unified') {
+        $marker = 'PASS: worker uses persistent test profile'
+        Remove-Item Env:TTF_SMOKE_PROFILE -ErrorAction SilentlyContinue
+    }
     if (-not (Select-String -LiteralPath $stdout -SimpleMatch $marker -Quiet)) { throw "Missing assertion: $mode" }
 }
 foreach ($shot in @('window.png', 'local-window.png')) {

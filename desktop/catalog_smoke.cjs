@@ -11,14 +11,14 @@ module.exports = function catalogSmoke(root) {
   fs.mkdirSync(output);
   const hash = () => createHash('sha256').update(fs.readFileSync(source)).digest('hex');
   const original = hash();
-  let approvals = [0, 1, 0, 1], error, questions = 0;
+  let approvals = [1, 0, 1, 0, 1], error, questions = 0;
   const dialogs = {
     async showOpenDialog(_win, options) {
       return {canceled: false, filePaths: [options.filters ? source : output]};
     },
     async showMessageBox(_win, options) {
       if (options.type === 'question') {
-        if (++questions > 2) assert.ok(options.detail.includes(PAGE));
+        if (++questions > 3) assert.ok(options.detail.includes(PAGE));
         assert.ok(approvals.length, 'Unexpected rights prompt');
         return {response: approvals.shift()};
       }
@@ -28,6 +28,24 @@ module.exports = function catalogSmoke(root) {
   };
   return {dialogs, async run(win, request) {
     const evaluate = script => win.webContents.executeJavaScript(script);
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      if (get('spotifyUrl').value) throw Error('Unexpected initial music link');
+      get('localConvertFormat').value = 'mp3';
+      get('localConvertFormat').dispatchEvent(new Event('change'));
+      if (get('localConvertQuality').hidden) throw Error('Missing local MP3 quality');
+      get('localConvertBtn').click();
+      for (let i=0; i<500; i++) {
+        if (!get('localConvertBtn').disabled && get('localConvertStatus').textContent.includes('Done')) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      throw Error('Plain local export timed out: ' + get('localConvertStatus').textContent);
+    })()`);
+    const plain = await request();
+    assert.equal(plain.status, 'done');
+    assert.equal(plain.completed, 1);
+    assert.equal(plain.bitrate, 'auto');
+    assert.equal(createHash('sha256').update(fs.readFileSync(path.join(plain.folder, 'Fixture.mp3'))).digest('hex'), original);
     await evaluate(`(async () => {
       const get = id => document.getElementById(id);
       const until = async predicate => {
@@ -43,8 +61,15 @@ module.exports = function catalogSmoke(root) {
       get('catalogTracksBtn').click();
       await until(() => !get('catalogExport').classList.contains('hidden'));
       if (get('catalogTrackList').children.length !== 2) throw Error('Wrong ordered manifest');
-      get('catalogExportFormat').value = 'flac';
-      get('commonsSources').value = ${JSON.stringify(PAGE)};
+      get('catalogExportFormat').value = 'mp3';
+      get('catalogExportFormat').dispatchEvent(new Event('change'));
+      if (get('catalogMp3Quality').hidden) throw Error('Missing MP3 quality selector');
+      get('catalogBitrate').value = '192k';
+      get('commonsDiscoverBtn').click();
+      await until(() => get('commonsCandidates').children.length === 1);
+      if (get('commonsSources').value) throw Error('Discovery selected a source automatically');
+      get('commonsCandidates').querySelector('button').click();
+      if (get('commonsSources').value !== ${JSON.stringify(PAGE)}) throw Error('Wrong discovery selection');
     })()`);
     assert.equal(await evaluate("fetch('/api/local-export').then(r=>r.status)"), 403);
     assert.equal(await evaluate("window.trackToFileLocal.convertCatalogOnline('flac','https://open.spotify.com/album/ABC123','https://musicbrainz.org/release/12345678-1234-1234-1234-123456789abc',['https://evil.invalid/']).then(()=>false,()=>true)"), true);
@@ -64,17 +89,18 @@ module.exports = function catalogSmoke(root) {
       if (expected === 'done') {
         assert.equal(state.status, 'done');
         assert.equal(state.completed, 2);
-        assert.deepEqual(fs.readdirSync(state.folder).filter(n => n.endsWith('.flac')).sort(), ['001 - First.flac','002 - Repeat.flac']);
+        assert.equal(state.bitrate, '192k');
+        assert.deepEqual(fs.readdirSync(state.folder).filter(n => n.endsWith('.mp3')).sort(), ['001 - First.mp3','002 - Repeat.mp3']);
         if (button === 'commonsExportBtn') {
           const evidence = JSON.parse(fs.readFileSync(path.join(state.folder, 'sources.json'), 'utf8'));
           assert.equal(evidence.sources[0].sha256, original);
           assert.equal(evidence.sources[0].page, PAGE);
         }
-      } else assert.equal(fs.readdirSync(output).length, button === 'catalogExportBtn' ? 0 : 1);
+      } else assert.equal(fs.readdirSync(output).length, button === 'catalogExportBtn' ? 1 : 2);
     }
     assert.equal(approvals.length, 0);
     assert.equal(hash(), original);
-    assert.equal(fs.readdirSync(output).length, 2);
-    console.log('PASS: real Electron catalog local and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
+    assert.equal(fs.readdirSync(output).length, 3);
+    console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
   }};
 };

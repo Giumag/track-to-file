@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory(prefix='v37-') as td:
         dst=root/'Esportazione à'/('01 Prova.'+fmt)
         export_audio(source,dst,fmt,ffmpeg)
         output=File(dst);assert 1.8 < output.info.length < 2.3
-        if fmt in {'wav','aiff'}:
+        if fmt in {'mp3','wav','aiff'}:
             assert output.tags['TIT2'].text[0]=='Exact Song' and output.tags.getall('APIC')[0].data==cover
         elif fmt=='m4a':
             assert output.tags['\xa9nam'][0]=='Exact Song' and bytes(output.tags['covr'][0])==cover
@@ -134,6 +134,26 @@ with tempfile.TemporaryDirectory(prefix='v37-') as td:
         except FileExistsError:pass
         else:raise AssertionError('Export overwrite permitted')
         print(f'PASS: actual {fmt.upper()} conversion, duration, title, cover, no overwrite, original SHA-256 unchanged')
+    # MP3 Auto must preserve bytes; each fixed setting must actually encode at that bitrate.
+    assert hashlib.sha256((root/'Esportazione à'/'01 Prova.mp3').read_bytes()).hexdigest()==original
+    for bitrate in ('128k', '192k', '256k', '320k'):
+        dst=root/'Esportazione à'/('Fixed '+bitrate+'.mp3')
+        export_audio(source,dst,'mp3',ffmpeg,bitrate)
+        checked=MP3(dst)
+        assert abs(checked.info.bitrate-int(bitrate[:-1])*1000)<=1000, (bitrate,checked.info.bitrate)
+        assert checked.tags['TIT2'].text[0]=='Exact Song' and checked.tags.getall('APIC')[0].data==cover
+        assert checked.tags['WOAS'].url==url and 1.8 < checked.info.length < 2.3
+        assert hashlib.sha256(source.read_bytes()).hexdigest()==original
+        try:export_audio(source,dst,'mp3',ffmpeg,bitrate)
+        except FileExistsError:pass
+        else:raise AssertionError('MP3 overwrite permitted')
+        print(f'PASS: fixed MP3 {bitrate}, measured bitrate, ID3 artwork, URL, source SHA-256 and no overwrite')
+    for fmt, bitrate in [('mp3','invalid'), ('mp3',None), ('mp3',320), ('mp3',[]), ('flac','320k')]:
+        invalid=root/('invalid.'+fmt)
+        try:export_audio(source,invalid,fmt,ffmpeg,bitrate)
+        except ValueError:pass
+        else:raise AssertionError('Invalid bitrate accepted')
+        assert not invalid.exists()
     # Run API handler with stubbed Flask; actual worker and conversion remain real.
     class ImmediateThread:
         def __init__(self,target,args,daemon):self.target=target;self.args=args

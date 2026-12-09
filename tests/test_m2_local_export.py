@@ -54,6 +54,8 @@ def main():
         with patch.object(app, 'export_audio', side_effect=convert_then_cancel):
             app.run_export(job, files, output, fmt, ffmpeg)
         assert state['status'] == 'canceled' and state['completed'] == 1 and not state['errors']
+        assert state['phase'] == 'converting' and len(state['events']) == 1
+        assert state['events'][0]['result'] == 'converted'
         exported = list(output.glob('*.flac'))
         assert len(exported) == 1 and File(exported[0]).tags['title'][0] == 'Fixture'
         assert [digest(p) for p in inputs] == hashes and sentinel.read_bytes() == b'preserve'
@@ -62,6 +64,7 @@ def main():
         state.update(status='running', completed=0, errors=[], cancel_requested=False)
         app.run_export(job, files, output, fmt, ffmpeg)
         assert state['status'] == 'partial' and state['completed'] == 1 and len(state['errors']) == 1
+        assert len(state['events']) == 1 and state['events'][0]['result'] == 'converted'
         assert digest(exported[0]) == previous and [digest(p) for p in inputs] == hashes
         print('PASS: real FFmpeg, Unicode duplicate names, literal destination, invalid paths, boundary cancellation and no overwrite')
 

@@ -3139,13 +3139,16 @@ def reusable_export(plan, key, folder, target):
 def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto", metadata=None, index_plan=None):
     canceled = False
     published, receipts = [], {}
+    with exports_lock:
+        exports[job_id]["phase"] = "converting"
+        exports[job_id]["events"] = []
     try:
         for relative, path in files.items():
             with exports_lock:
                 if exports[job_id].get("cancel_requested"):
                     canceled = True
                     break
-                exports[job_id]["current"] = path.name
+                exports[job_id]["current"] = metadata[relative].get("name", path.name) if metadata is not None else path.name
             try:
                 target = (folder / relative).with_suffix("." + fmt)
                 if not path_is_within(target, folder) or (index_plan is not None and (target.parent.resolve() != target.parent or any(path_is_within(target, p) for p in (BASE_DIR, DATA_ROOT)))):
@@ -3160,6 +3163,7 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                         with exports_lock:
                             exports[job_id]["completed"] += 1
                             exports[job_id]["reused"] = exports[job_id].get("reused", 0) + 1
+                            exports[job_id]["events"].append({"result": "reused", "name": existing.relative_to(folder).as_posix()})
                         continue
                 if metadata is not None:
                     export_audio(path, target, fmt, ffmpeg, bitrate, metadata=metadata[relative])
@@ -3170,6 +3174,7 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                 published.append(target)
                 with exports_lock:
                     exports[job_id]["completed"] += 1
+                    exports[job_id]["events"].append({"result": "converted", "name": target.relative_to(folder).as_posix()})
                 if key is not None and export_digest(path) == source_hash:
                     receipts[key] = {"path": target.relative_to(index_plan["destination_root"]).as_posix(),
                                      "sha256": export_digest(target)}
@@ -3431,7 +3436,7 @@ def run_catalog_online_export(payload, folder, fmt, ffmpeg):
                 json.dump({"sources": evidence, "outputs": {str(Path(name).with_suffix("." + fmt)): path.name for name, path in files.items()},
                            "catalog_url": payload["catalog_url"]}, output, indent=2)
             with exports_lock:
-                exports[LOCAL_EXPORT_JOB].update(total=len(files), current="", folder=str(folder))
+                exports[LOCAL_EXPORT_JOB].update(total=len(files), current="", folder=str(folder), phase="converting")
             run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"), metadata=metadata, index_plan=plan)
     except Exception as exc:
         with exports_lock:
@@ -3484,7 +3489,7 @@ def api_local_export():
                 folder.mkdir(exist_ok=False)
         except (OSError, ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
-        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, reused=0, errors=[], current="Acquiring Commons audio" if online else "")
+        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, reused=0, errors=[], events=[], phase="acquiring" if online else "converting", current="Acquiring Commons audio" if online else "")
         target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
         threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata, "index_plan": plan}, daemon=True).start()
     return jsonify({"ok": True})
@@ -3574,7 +3579,7 @@ def api_export_status(job_id):
         state = exports.get(job_id)
         if not state:
             return jsonify({"status": "idle"})
-        return jsonify({**state, "errors": list(state["errors"])})
+        return jsonify({**state, "errors": list(state["errors"]), "events": list(state.get("events", []))})
 
 
 @app.post("/api/export/<job_id>/open")

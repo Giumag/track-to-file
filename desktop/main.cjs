@@ -145,6 +145,14 @@ function installLocalMenu(origin) {
   };
   let lastCatalog = null;
   let retryAvailable = false;
+  let job = {status: 'idle'};
+  let cancelPending = false;
+  const cancel = async () => {
+    if (!localBusy || job.status !== 'running' || cancelPending || job.cancel_requested) return false;
+    cancelPending = true;
+    try { await request('/cancel', {}); return true; }
+    catch (error) { cancelPending = false; throw error; }
+  };
   const convert = async (format, catalog = null, bitrate = 'auto', retry = false) => {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
@@ -159,6 +167,8 @@ function installLocalMenu(origin) {
         detail: (format === 'mp3' ? t(bitrate === 'auto' ? (catalog ? 'MP3 Auto: no audio re-encoding; catalog tags updated.' : 'MP3 Auto: preserve the original bytes.') : 'MP3 re-encoding does not improve the source quality.') + (bitrate === 'auto' ? '' : ' ' + bitrate) + '\n' : '') + (catalog ? catalog.catalog_url + '\n' + t('Folder layout') + ': ' + t(catalog.layout) + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
       const payload = { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, bitrate, ...(catalog || {}) };
+      job = {status: 'preparing', format, total: 0, completed: 0, reused: 0, errors: [], events: []};
+      cancelPending = false;
       await request('', payload);
       if (catalog) lastCatalog = payload;
       else lastCatalog = null;
@@ -166,8 +176,9 @@ function installLocalMenu(origin) {
       let state;
       do {
         state = await request();
+        job = state;
         if (stopping || win.isDestroyed()) return 'canceled';
-        win.setProgressBar(state.completed / state.total);
+        win.setProgressBar(state.phase === 'acquiring' ? 2 : state.total ? state.completed / state.total : 0);
         win.setTitle(`Track to File — ${state.current === 'Acquiring Commons audio' ? t('Acquiring Commons audio') + ' · ' : ''}${state.completed}/${state.total} ${format.toUpperCase()}`);
         if (state.status === 'running') await new Promise(resolve => setTimeout(resolve, 250));
       } while (state.status === 'running');
@@ -176,10 +187,12 @@ function installLocalMenu(origin) {
       retryAvailable = !!lastCatalog && state.status !== 'done';
       return state.status;
     } catch (error) {
+      if (job.status === 'preparing' || job.status === 'running') job = {...job, status: 'error', errors: [...(job.errors || []), error.message]};
       if (!stopping && !win.isDestroyed()) localDialogs.showErrorBox(t('Local export'), error.message);
       return 'error';
     } finally {
       localBusy = false;
+      cancelPending = false;
       if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle(previewCatalog ? 'Track to File' : 'Track to File — ' + t('offline prototype')); }
     }
   };
@@ -189,7 +202,7 @@ function installLocalMenu(origin) {
     { label: t('File'), submenu: [
       { label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
       { label: t('Cancel export after current file'), click: async () => {
-        try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
+        try { await cancel(); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
       } },
       { role: 'quit', label: t('Quit') },
     ] },
@@ -203,7 +216,9 @@ function installLocalMenu(origin) {
     const {files, destination, format, bitrate, ...catalog} = lastCatalog;
     return convert(format, {...catalog, reuse: true}, bitrate, true);
   };
-  return { request, convert, retry, canRetry: () => retryAvailable && !localBusy };
+  return { request, convert, retry, cancel, jobStatus: () => ({...job, busy: localBusy,
+    canCancel: localBusy && job.status === 'running' && !cancelPending && !job.cancel_requested,
+    cancelPending: cancelPending || !!job.cancel_requested}), canRetry: () => retryAvailable && !localBusy };
 }
 
 function confirmClose() {
@@ -279,8 +294,6 @@ app.whenReady().then(async () => {
   win.on('page-title-updated', event => event.preventDefault());
   const firstPaint = smoke ? new Promise(resolve => win.once('ready-to-show', resolve)) : Promise.resolve();
   const screenUrl = origin + (localScreen ? '/static/local-preview.html?lang=' + language : '/');
-  await win.loadURL(screenUrl);
-  await firstPaint;
   if (localMenuSmoke) {
     localSmokeFixture = require('./local_menu_smoke.cjs')(language);
     localDialogs = localSmokeFixture.dialogs;
@@ -311,6 +324,14 @@ app.whenReady().then(async () => {
   });
   if (previewCatalog) {
     const trusted = event => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === screenUrl;
+    ipcMain.handle('ttf:export-job', (event, ...args) => {
+      if (!trusted(event) || args.length) throw Error('Untrusted job status request');
+      return localActions.jobStatus();
+    });
+    ipcMain.handle('ttf:cancel-export', (event, ...args) => {
+      if (!trusted(event) || args.length) throw Error('Untrusted cancellation request');
+      return localActions.cancel();
+    });
     ipcMain.handle('ttf:export-library', async (event, ...args) => {
       if (!trusted(event) || args.length) throw Error('Untrusted library request');
       const data = await localActions.request('/library');
@@ -327,6 +348,8 @@ app.whenReady().then(async () => {
       return localActions.retry();
     });
   }
+  await win.loadURL(screenUrl);
+  await firstPaint;
   win.show();
   if (packagedWindows && smoke) {
     console.log('PREVIEW_METRICS ' + JSON.stringify({ startupMs: Date.now() - launchStarted,

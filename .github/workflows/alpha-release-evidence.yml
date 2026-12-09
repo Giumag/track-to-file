@@ -1,0 +1,28 @@
+name: Windows alpha release evidence
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/alpha-release-evidence.yml'
+      - 'desktop/alpha-release-evidence.sh'
+      - 'desktop/windows-preview-requirements.txt'
+      - 'desktop/windows-preview.ps1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-and-advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Fetch pinned Electron and patched Chromium FFmpeg sources and check advisories
+        run: bash desktop/alpha-release-evidence.sh "$RUNNER_TEMP/alpha-release-evidence"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: alpha-release-evidence
+          path: ${{ runner.temp }}/alpha-release-evidence/
+          if-no-files-found: warn
+          retention-days: 7

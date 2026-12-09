@@ -44,10 +44,12 @@ def main():
             first_hash = digest(first)
             state, calls, _ = run()
             assert state['status'] == 'done' and calls == 1 and state['reused'] == 1
+            assert [event['result'] for event in state['events']] == ['reused', 'converted']
             second = destination / '02 Repeat.mp3'
             assert second.is_file() and digest(first) == first_hash
             state, calls, _ = run()
             assert state['status'] == 'done' and calls == 0 and state['reused'] == 2
+            assert [event['result'] for event in state['events']] == ['reused', 'reused']
             assert len(list(destination.glob('*.mp3'))) == 2
             second.unlink()
             state, calls, _ = run()

@@ -6,6 +6,7 @@ import os
 import runpy
 import subprocess
 import sys
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -55,6 +56,14 @@ def main():
                         extmetadata={'LicenseUrl': {'value': 'https://creativecommons.org/publicdomain/zero/1.0/'}, 'LicenseShortName': {'value': 'CC0'}})
             return io.BytesIO(json.dumps({'query': {'pages': [{'ns': 6, 'title': 'File:Fixture.mp3', 'imageinfo': [info]}]}}).encode())
         assert url == MEDIA
+        hold = root / 'hold-next-download'
+        if hold.exists():
+            (root / 'download-held').touch()
+            deadline = time.monotonic() + 15
+            while hold.exists():
+                if time.monotonic() > deadline:
+                    raise RuntimeError('Smoke transfer hold timed out')
+                time.sleep(0.05)
         failure = root / 'fail-next-download'
         if failure.exists():
             failure.unlink()

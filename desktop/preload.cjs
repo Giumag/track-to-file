@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('trackToFileDesktop', {
 });
 
 contextBridge.exposeInMainWorld('trackToFileLocal', {
+  exportJob: () => ipcRenderer.invoke('ttf:export-job'),
+  cancelExport: () => ipcRenderer.invoke('ttf:cancel-export'),
   library: () => ipcRenderer.invoke('ttf:export-library'),
   openExportFolder: id => ipcRenderer.invoke('ttf:open-export-folder', id),
   retryCatalog: () => ipcRenderer.invoke('ttf:retry-catalog'),

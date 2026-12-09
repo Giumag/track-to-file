@@ -141,6 +141,39 @@ module.exports = function catalogSmoke(root) {
     assert.equal((await evaluate("window.trackToFileLocal.library()")).canRetry, false);
     assert.equal(approvals.length, 0);
     console.log('PASS: parent-only indexed library, unknown folder rejected and confirmed retry without new file or destination dialogs');
+    assert.equal(await evaluate("fetch('/api/local-export/cancel',{method:'POST'}).then(r=>r.status)"), 403);
+    assert.equal(await evaluate("window.trackToFileLocal.cancelExport()"), false);
+    const hold = path.join(root, 'hold-next-download');
+    fs.writeFileSync(hold, '');
+    approvals.push(1);
+    try {
+      await evaluate("document.getElementById('commonsExportBtn').click(); true");
+      for (let i=0; i<200 && !fs.existsSync(path.join(root, 'download-held')); i++) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.ok(fs.existsSync(path.join(root, 'download-held')));
+      await evaluate(`(async () => {
+        const get = id => document.getElementById(id);
+        for (let i=0; i<200 && get('cancelExportJob').disabled; i++) await new Promise(resolve => setTimeout(resolve, 50));
+        if (get('cancelExportJob').disabled || get('exportJobProgress').hasAttribute('value')) throw Error('Acquisition progress missing');
+        get('cancelExportJob').click();
+        for (let i=0; i<200 && !get('exportJobCancelStatus').textContent.includes('Cancel requested'); i++) await new Promise(resolve => setTimeout(resolve, 50));
+        if (!get('exportJobCancelStatus').textContent.includes('Cancel requested')) throw Error('Cancel feedback missing');
+      })()`);
+      for (let i=0; i<100 && !(await request()).cancel_requested; i++) await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal((await request()).cancel_requested, true);
+    } finally { fs.rmSync(hold, {force:true}); }
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      for (let i=0; i<200; i++) {
+        if (!get('commonsExportBtn').disabled && get('exportJobStatus').textContent.includes('Canceled')) return;
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw Error('Canceled job not visible');
+    })()`);
+    assert.equal((await request()).status, 'canceled');
+    assert.equal((await request()).completed, 0);
+    assert.equal(await evaluate("window.trackToFileLocal.cancelExport()"), false);
+    assert.equal(approvals.length, 0);
+    console.log('PASS: real Electron acquisition progress, parent-only cancel, pending feedback and safe canceled state (held fixture transfer)');
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');

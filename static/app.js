@@ -496,7 +496,49 @@ async function refreshExportLibrary() {
     status.textContent = data.entries.length ? '' : 'Nessuna esportazione indicizzata / No indexed exports';
   } catch (error) { status.textContent = error.message; $('retryCatalogJob').disabled = true; }
 }
+// Read the parent's existing polling snapshot; never expose its worker capability.
+let lastExportSnapshot = '';
+let lastExportBusy = false;
+async function refreshExportJob() {
+  const api = window.trackToFileLocal;
+  if (!previewCatalog || !api?.exportJob) return;
+  try {
+    const job = await api.exportJob();
+    const snapshot = JSON.stringify(job);
+    if (snapshot === lastExportSnapshot) return;
+    lastExportSnapshot = snapshot;
+    if (lastExportBusy && !job.busy) void refreshExportLibrary();
+    lastExportBusy = job.busy;
+    if (job.status === 'idle') return;
+    $('exportJobPanel').classList.remove('hidden');
+    const labels = {preparing: 'Preparazione / Preparing', running: 'In corso / Running',
+      done: 'Completato / Done', partial: 'Parziale / Partial', canceled: 'Annullato / Canceled', error: 'Errore / Error'};
+    const acquiring = job.status === 'running' && job.phase === 'acquiring';
+    const progress = $('exportJobProgress');
+    if (acquiring || job.status === 'preparing') progress.removeAttribute('value');
+    else { progress.max = Math.max(1, job.total || 0); progress.value = job.completed || 0; }
+    $('exportJobStatus').textContent = `${labels[job.status] || job.status} · ${job.format.toUpperCase()}` +
+      (acquiring || job.status === 'preparing' ? '' : ` · ${job.completed || 0}/${job.total || 0} · ${job.reused || 0} riutilizzati / reused`);
+    $('exportJobCurrent').textContent = acquiring ? 'Acquisizione sorgenti / Acquiring sources' : (job.current || '');
+    $('cancelExportJob').disabled = !job.canCancel;
+    $('exportJobCancelStatus').textContent = job.status === 'running' && job.cancelPending
+      ? 'Annullamento richiesto, attendo il prossimo punto sicuro / Cancel requested, waiting for a safe boundary' : '';
+    const results = {converted: 'Creato / Created', reused: 'Riutilizzato / Reused'};
+    $('exportJobLog').textContent = [...(job.events || []).map(event => `${results[event.result] || event.result}: ${event.name}`),
+      ...(job.errors || []).map(error => `Errore / Error: ${error}`)].join('\n');
+  } catch (error) {
+    $('cancelExportJob').disabled = true;
+    if (!$('exportJobPanel').classList.contains('hidden')) $('exportJobCancelStatus').textContent = error.message;
+  } finally { window.setTimeout(refreshExportJob, 500); }
+}
 if (previewCatalog) {
+  $('cancelExportJob').addEventListener('click', async () => {
+    const button = $('cancelExportJob');
+    button.disabled = true;
+    try { await window.trackToFileLocal.cancelExport(); }
+    catch (error) { lastExportSnapshot = ''; $('exportJobCancelStatus').textContent = error.message; }
+  });
+  void refreshExportJob();
   $('refreshExportLibrary').addEventListener('click', refreshExportLibrary);
   $('retryCatalogJob').addEventListener('click', async () => {
     const button = $('retryCatalogJob');

@@ -166,6 +166,21 @@
     {% endif %}
 
     {% if preview_catalog %}
+    <section id="exportJobPanel" class="card composer hidden" aria-labelledby="exportJobHeading">
+      <h2 id="exportJobHeading">Esportazione / Export</h2>
+      <p id="exportJobStatus" role="status" aria-live="polite"></p>
+      <progress id="exportJobProgress" max="1" value="0" aria-label="Avanzamento esportazione / Export progress" style="width:100%"></progress>
+      <p id="exportJobCurrent"></p>
+      <button id="cancelExportJob" class="input-action" type="button" disabled>Annulla / Cancel</button>
+      <p id="exportJobCancelStatus" role="status" aria-live="polite"></p>
+      <details class="logs-wrap">
+        <summary>Log e errori / Log and errors</summary>
+        <pre id="exportJobLog" tabindex="0"></pre>
+      </details>
+    </section>
+    {% endif %}
+
+    {% if preview_catalog %}
     <section class="card composer" aria-labelledby="exportLibraryHeading">
       <h2 id="exportLibraryHeading">Esportazioni catalogo / Catalog exports</h2>
       <button id="refreshExportLibrary" class="input-action" type="button">Aggiorna / Refresh</button>

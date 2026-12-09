@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'desktop/build-audio-ffmpeg.sh'
+      - 'desktop/windows-preview.ps1'
       - '.github/workflows/audio-ffmpeg.yml'
   workflow_dispatch:
 permissions:
@@ -56,12 +57,28 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Local export regression failed' }
             Write-Host 'PASS: source-built candidate Windows conversion regressions'
           } finally { Stop-Transcript }
+      - name: Assemble and smoke-test the source-built Windows preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'ttf audio preview'
+          $candidate = Join-Path $env:RUNNER_TEMP 'ttf-audio-ffmpeg'
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-audio-preview.log')
+          try { & ./desktop/windows-preview.ps1 -BuildRoot $root -AudioCandidateRoot $candidate } finally { Stop-Transcript }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
         with:
           name: audio-ffmpeg-build-evidence
           path: |
             ${{ runner.temp }}/ttf-audio-build.log
+            ${{ runner.temp }}/ttf-audio-preview.log
+            ${{ runner.temp }}/ttf audio preview/window.png
+            ${{ runner.temp }}/ttf audio preview/local-window.png
+            ${{ runner.temp }}/ttf audio preview/window.log
+            ${{ runner.temp }}/ttf audio preview/window-stderr.log
+            ${{ runner.temp }}/ttf audio preview/local-menu.log
+            ${{ runner.temp }}/ttf audio preview/local-menu-stderr.log
+            ${{ runner.temp }}/ttf audio preview/wheel-report.json
             ${{ runner.temp }}/ttf-audio-ffmpeg/evidence/
             ${{ runner.temp }}/ttf-audio-ffmpeg/sources/
           if-no-files-found: warn

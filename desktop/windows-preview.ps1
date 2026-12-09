@@ -1,5 +1,5 @@
 # Internal Windows x64 assembly experiment. Never upload the assembled binaries.
-param([Parameter(Mandatory=$true)][string]$BuildRoot)
+param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot)
 $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
 if (Test-Path -LiteralPath $BuildRoot) { throw 'Build directory must not exist' }
@@ -46,7 +46,9 @@ $fields = $valid[0] -split '\s+'
 # GnuPG VALIDSIG ends with the primary-key fingerprint when a subkey signed.
 if ($fields.Count -lt 12 -or $fields[-1] -cne $fingerprint) { throw 'Unexpected CPython primary signing key' }
 Write-Host "PASS: CPython release signature verified against $fingerprint"
-$ffmpeg = Fetch-Verified 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' 'ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+if (-not $AudioCandidateRoot) {
+    $ffmpeg = Fetch-Verified 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' 'ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
+}
 Expand-Archive -LiteralPath $electron -DestinationPath $package
 Rename-Item -LiteralPath (Join-Path $package 'electron.exe') -NewName 'Track to File.exe'
 $resources = Join-Path $package 'resources'
@@ -58,14 +60,30 @@ Set-Content -LiteralPath (Join-Path $py 'python313._pth') -Encoding ascii -Value
 & $hostPython -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $source 'desktop/windows-preview-requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
 $ff = Join-Path $resources 'ffmpeg'
-Expand-Archive -LiteralPath $ffmpeg -DestinationPath (Join-Path $downloads.FullName 'ffmpeg')
-$ffroot = @(Get-ChildItem (Join-Path $downloads.FullName 'ffmpeg') -Directory)
-if ($ffroot.Count -ne 1) { throw 'Unexpected FFmpeg archive layout' }
 New-Item -ItemType Directory -Path $ff | Out-Null
-Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName 'bin/ffmpeg.exe') -Destination $ff
-foreach ($notice in @('LICENSE', 'README.txt')) {
-    Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination $ff
-    Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination (Join-Path $build.FullName "ffmpeg-$notice")
+if ($AudioCandidateRoot) {
+    # Only use the candidate built and tested earlier in this same CI job.
+    $candidate = Join-Path $AudioCandidateRoot 'ffmpeg.exe'
+    $evidence = Join-Path $AudioCandidateRoot 'evidence'
+    $record = (Get-Content -LiteralPath (Join-Path $evidence 'binary-sha256.txt') -Raw).Trim()
+    if ($record -notmatch '^([0-9a-fA-F]{64})\s+.+$') { throw 'Invalid candidate checksum record' }
+    $expected = $Matches[1]
+    $actual = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+    if ($actual -ne $expected) { throw 'Source-built FFmpeg checksum mismatch' }
+    Copy-Item -LiteralPath $candidate -Destination $ff
+    foreach ($notice in @('COPYING.LGPLv2.1', 'COPYING.LGPLv3', 'LICENSE.md')) {
+        Copy-Item -LiteralPath (Join-Path $evidence $notice) -Destination $ff
+    }
+    Write-Host "PREVIEW_FFMPEG_SOURCE signed-source-candidate SHA256 $actual"
+} else {
+    Expand-Archive -LiteralPath $ffmpeg -DestinationPath (Join-Path $downloads.FullName 'ffmpeg')
+    $ffroot = @(Get-ChildItem (Join-Path $downloads.FullName 'ffmpeg') -Directory)
+    if ($ffroot.Count -ne 1) { throw 'Unexpected FFmpeg archive layout' }
+    Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName 'bin/ffmpeg.exe') -Destination $ff
+    foreach ($notice in @('LICENSE', 'README.txt')) {
+        Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination $ff
+        Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination (Join-Path $build.FullName "ffmpeg-$notice")
+    }
 }
 foreach ($file in @('app.py','audio_export.py','track_matcher.py','user_state.py','instance_lock.py','provider_environment.py','spotify_links.py','VERSION','LICENSE','THIRD_PARTY_NOTICES.md','static','templates')) {
     Copy-Item -LiteralPath (Join-Path $source $file) -Destination $app.FullName -Recurse

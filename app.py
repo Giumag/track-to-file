@@ -34,6 +34,7 @@ from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_t
 from user_state import desktop_data_root, import_legacy_index
 from instance_lock import acquire_instance_lock
 from provider_environment import prepare_provider_environment, expand_host_path, expand_host_user
+from spotdl_catalog import SpotifyCatalogError
 from spotify_links import (SpotifyLinkError, SHORT_HOST, is_music_url, normalize_spotify_http,
                            open_oembed as urlopen, resolve_short_link)
 
@@ -2204,6 +2205,10 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
             entity_type = preview["type"]
             spotify_url = preview["canonical_url"]
         except Exception as exc:
+            if DESKTOP_PREVIEW_CATALOG and isinstance(exc, SpotifyCatalogError) and exc.stop_download:
+                # The official service already denied this request. Do not retry
+                # with the CLI or query audio providers on a denied catalog.
+                raise
             entity_type = detect_spotify_type(spotify_url) or "music"
             fallback_id = canonical_spotify_key(spotify_url).rsplit("/", 1)[-1][:10]
             title = f"Spotify {entity_type} {fallback_id}"
@@ -3007,6 +3012,8 @@ def api_preview():
 
             if isinstance(exc, CatalogError):
                 return jsonify({"error": str(exc)}), 422
+            if isinstance(exc, SpotifyCatalogError):
+                return jsonify({"error": str(exc), "upstream_status": exc.upstream_status}), 502
             return jsonify({"error": "Catalog unavailable."}), 502
         return jsonify({"error": f"Anteprima Spotify non disponibile: {exc}"}), 502
 

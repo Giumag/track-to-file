@@ -129,6 +129,16 @@ def main():
                 assert app.catalog_manifest_for_selection({'url': url, 'catalog_url': manifest['catalog_url']}) == manifest
                 assert secret not in result.get_data(as_text=True)
                 print('PASS: actual spotDL resolver and desktop manifest:', path.split('/')[0])
+            from spotipy.exceptions import SpotifyException
+            from spotdl.utils import search
+            for status in (400, 401, 403, 404, 429, 503):
+                failure = SpotifyException(status, -1, secret)
+                with patch.object(search, 'get_simple_songs', side_effect=failure):
+                    result = client.post('/api/preview', json={'url': ROOT+'track/FixtureA', 'refresh': True},
+                                         base_url=base, headers=headers)
+                assert result.status_code == 502 and result.json['upstream_status'] == status, result.data
+                assert f'HTTP {status}' in result.json['error'] and secret not in result.get_data(as_text=True)
+            print('PASS: official Spotify service errors exposed safely without credentials or unofficial fallback')
             assert init.call_count == 1 and init.call_args.kwargs['client_secret'] == secret
             assert init.call_args.kwargs['no_cache'] is True and not free.called
             assert backend.SpotifyClient.is_using_official_api()
@@ -220,6 +230,23 @@ def desktop_worker_contract(app, root, source, good, requests):
             app.terminate_job_process(job_id)
             raise AssertionError('Original worker timed out')
 
+        # A denied official catalog must stop before CLI/provider acquisition.
+        from spotipy.exceptions import SpotifyException
+        from spotdl.utils import search
+        with patch.object(search, 'get_simple_songs', side_effect=SpotifyException(403, -1, credentials[1])), \
+             patch.object(app, 'run_process') as denied_cli:
+            response = client.post('/api/start', json=payload, base_url=base, headers=parent_auth)
+            assert response.status_code == 200
+            denied_id = response.json['job_id']
+            deadline = time.monotonic() + 10
+            while app.safe_job(denied_id)['status'] in app.RUNNING_STATUSES and time.monotonic() < deadline:
+                time.sleep(0.05)
+            denied = app.safe_job(denied_id)
+            assert denied['status'] == 'error', denied['status']
+            assert 'HTTP 403' in ' '.join(denied['logs']) and credentials[1] not in ' '.join(denied['logs'])
+            denied_cli.assert_not_called()
+            assert not list(destination.glob('*.mp3'))
+        print('PASS: original desktop job stops on Spotify HTTP 403 before CLI or audio acquisition')
         before = len(requests)
         output = download()
         assert output.parent == destination.resolve() and output.is_file(), output

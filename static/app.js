@@ -661,7 +661,7 @@ async function requestPreview(refresh = false) {
     const res = await fetch('/api/preview', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(previewOnly ? {url, refresh} : {url}),
+      body: JSON.stringify(previewCatalog || previewOnly ? {url, refresh} : {url}),
       signal: controller.signal
     });
     const data = await res.json();

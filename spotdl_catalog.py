@@ -6,6 +6,38 @@ from importlib.metadata import version
 _lock = threading.Lock()
 
 
+class SpotifyCatalogError(ValueError):
+    """Sanitized service failure; do not retain the upstream response or secrets."""
+
+    def __init__(self, status=None):
+        self.upstream_status = status
+        messages = {
+            400: "Spotify HTTP 400: request or app credentials rejected.",
+            401: "Spotify HTTP 401: credentials or access token invalid or expired.",
+            403: "Spotify HTTP 403: access denied. Check app, account and API permissions.",
+            404: "Spotify HTTP 404: content unavailable to this app or account.",
+            429: "Spotify HTTP 429: rate limit reached. Try again later.",
+        }
+        message = messages.get(status)
+        if message is None:
+            message = (f"Spotify HTTP {status}: service unavailable. Try again later."
+                       if status is not None and 500 <= status <= 599 else
+                       "spotDL official catalog unavailable. Check runtime, connection, token and API permissions.")
+        super().__init__(message)
+
+    @property
+    def stop_download(self):
+        return self.upstream_status in (400, 401, 403, 404, 429)
+
+
+def catalog_error(exc):
+    # Only expose an HTTP status, never upstream message, URL, headers or body.
+    status = getattr(exc, "http_status", None)
+    if type(status) is not int:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return SpotifyCatalogError(status if type(status) is int and 400 <= status <= 599 else None)
+
+
 def resolve_rows(url, client_id, client_secret, token=""):
     if not re.fullmatch(r"https://open\.spotify\.com/(track|album|playlist|artist)/[A-Za-z0-9]+", url):
         raise ValueError("Invalid Spotify catalog link.")
@@ -35,6 +67,6 @@ def resolve_rows(url, client_id, client_secret, token=""):
                     row["year"] = int(row["year"])
                 rows.append(row)
         return rows
-    except Exception:
+    except Exception as exc:
         # Upstream exceptions may contain credentials or request details.
-        raise ValueError("spotDL official catalog unavailable. Check runtime, token and API permissions.") from None
+        raise catalog_error(exc) from None

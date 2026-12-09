@@ -18,7 +18,30 @@ function Fetch-Verified($url, $name, $sha) {
     return $file
 }
 $electron = Fetch-Verified 'https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip' 'electron.zip' 'e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d'
-$python = Fetch-Verified 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embeddable-amd64.zip' 'python.zip' '0ba1ee4bfcbdc3a559d27e2e9ce76d04a7839947a23f46375872c755c0d463b8'
+# Use the signed artifact linked from the CPython release page, not the distinct
+# embeddable-amd64 archive tested in CI #39/#40.
+$pythonUrl = 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip'
+$python = Fetch-Verified $pythonUrl 'python.zip' '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
+$fingerprint = '7ED10B6531D7C8E1BC296021FC624643487034E5'
+$signature = Join-Path $downloads.FullName 'python.zip.asc'
+$key = Join-Path $downloads.FullName 'python-release-key.asc'
+Invoke-WebRequest "$pythonUrl.asc" -OutFile $signature
+Invoke-WebRequest 'https://keybase.io/stevedower/pgp_keys.asc?fingerprint=7ed10b6531d7c8e1bc296021fc624643487034e5' -OutFile $key
+$gpg = (Get-Command gpg.exe -CommandType Application | Select-Object -First 1).Source
+$gnupg = New-Item -ItemType Directory -Path (Join-Path $downloads.FullName 'gnupg')
+$gpgOptions = @('--no-options', '--homedir', $gnupg.FullName, '--batch', '--no-auto-key-retrieve')
+& $gpg @gpgOptions --import $key
+if ($LASTEXITCODE -ne 0) { throw 'CPython release key import failed' }
+$status = @(& $gpg @gpgOptions --status-fd 1 --verify $signature $python)
+$verifyExit = $LASTEXITCODE
+$status | Write-Host
+$valid = @($status | Where-Object { $_ -match '^\[GNUPG:\] VALIDSIG ' })
+$bad = @($status | Where-Object { $_ -match '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY)\b' })
+if ($verifyExit -ne 0 -or $valid.Count -ne 1 -or $bad.Count -ne 0) { throw 'CPython release signature verification failed' }
+$fields = $valid[0] -split '\s+'
+# GnuPG VALIDSIG ends with the primary-key fingerprint when a subkey signed.
+if ($fields.Count -lt 12 -or $fields[-1] -cne $fingerprint) { throw 'Unexpected CPython primary signing key' }
+Write-Host "PASS: CPython release signature verified against $fingerprint"
 $ffmpeg = Fetch-Verified 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' 'ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 Expand-Archive -LiteralPath $electron -DestinationPath $package
 Rename-Item -LiteralPath (Join-Path $package 'electron.exe') -NewName 'Track to File.exe'

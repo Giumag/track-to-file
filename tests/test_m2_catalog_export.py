@@ -158,7 +158,7 @@ def route(root, one, two, manifest):
         for headers in ({}, auth, {**auth, 'X-Track-To-File-Local-Export': token}):
             assert client.post(endpoint, json=payload, base_url=base, headers=headers).status_code == 403
         assert client.post('/api/start', json={}, base_url=base, headers=parent).status_code == 403
-        for invalid in ({**payload, 'catalog_url': 'https://evil.invalid/'}, {**payload, 'files': [str(one)]}):
+        for invalid in ({**payload, 'catalog_url': 'https://evil.invalid/'}, {**payload, 'files': [str(one)]}, {k:v for k,v in payload.items() if k != 'url'}, {k:v for k,v in payload.items() if k != 'catalog_url'}):
             assert client.post(endpoint, json=invalid, base_url=base, headers=parent).status_code == 400
         response = client.post(endpoint, json=payload, base_url=base, headers=parent)
         assert response.status_code == 200, response.data
@@ -172,6 +172,20 @@ def route(root, one, two, manifest):
         assert state['status'] == 'done' and state['completed'] == 3, state
         assert [p.stem for p in sorted(Path(state['folder']).glob('*.wav'))] == ['001 - First', '002 - Second', '003 - Repeat']
         assert [str(File(p).tags['TIT2']) for p in sorted(Path(state['folder']).glob('*.wav'))] == ['First', 'Second', 'Repeat']
+        plain = dict(files=[str(one)], destination=payload['destination'], format='mp3')
+        with patch.object(app, 'fetch_spotify_preview', side_effect=AssertionError('Plain export must not access the catalog')):
+            assert client.post(endpoint, json=plain, base_url=base, headers=auth).status_code == 403
+            assert client.post(endpoint, json=plain, base_url=base, headers=parent).status_code == 200
+            deadline = time.monotonic() + 15
+            while True:
+                state = client.get(endpoint, base_url=base, headers=parent).json
+                if state['status'] != 'running':
+                    break
+                assert time.monotonic() < deadline
+                time.sleep(.05)
+            assert state['status'] == 'done' and state['completed'] == 1, state
+            assert digest(Path(state['folder']) / one.name) == digest(one)
+        print('PASS: same catalog worker handles parent-only plain offline export without a catalog lookup')
     print('PASS: parent-only catalog route, re-resolved manifest, blocked acquisition, real WAV batch (mocked network)')
 
 

@@ -106,6 +106,8 @@ function start() {
     env.TTF_DATA_ROOT = testProfile;
   }
   delete env.TTF_SMOKE_PROFILE;
+  // Never consume real Spotify credentials during a disposable smoke run.
+  if (smoke) for (const key of ['TTF_SPOTIFY_CLIENT_ID', 'TTF_SPOTIFY_CLIENT_SECRET', 'TTF_SPOTIFY_ACCESS_TOKEN']) delete env[key];
   // Normal desktop launches delegate per-user path selection and locking to Python.
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe')
@@ -460,6 +462,43 @@ app.whenReady().then(async () => {
       if (path.normalize(system.downloads) !== expected || !fs.statSync(expected).isDirectory())
         throw Error('Persistent profile not used by worker');
       if (!await win.webContents.executeJavaScript("!!document.querySelector('#localConvertBtn') && !!document.querySelector('#spotifyUrl')")) throw Error('Unified profile screen missing');
+      if (system.spotdl === '4.6.0') {
+        // Test the actual form and parent-only IPC, without calling Spotify.
+        const denied = await win.webContents.executeJavaScript(`(async () => {
+          const form = document.getElementById('spotifyConfig');
+          if (!form) throw Error('Missing spotDL configuration form');
+          const payload = {client_id:'fixture-id', client_secret:'fixture-secret', access_token:''};
+          const response = await fetch('/api/local-export/spotify-config', {
+            method:'POST', headers:{'Content-Type':'application/json','X-Track-To-File-Local-Export':'fake'},
+            body:JSON.stringify(payload)
+          });
+          return response.status;
+        })()`);
+        if (denied !== 403) throw Error('Renderer reached parent-only configuration API');
+        const loaded = new Promise((resolve, reject) => {
+          const done = () => { clearTimeout(timer); resolve(); };
+          const timer = setTimeout(() => {
+            win.webContents.removeListener('did-finish-load', done);
+            reject(Error('Spotify setup did not reload the local window'));
+          }, 10000);
+          win.webContents.once('did-finish-load', done);
+        });
+        await Promise.all([loaded, win.webContents.executeJavaScript(`(() => {
+          document.getElementById('spotifyClientId').value = 'fixture-id';
+          document.getElementById('spotifyClientSecret').value = 'fixture-secret';
+          document.getElementById('spotifyConfig').requestSubmit();
+          return true;
+        })()`)]);
+        const configured = await win.webContents.executeJavaScript(`(async () => {
+          if (document.getElementById('spotifyConfig') ||
+              !document.querySelector('.lead').textContent.includes('spotDL') ||
+              [document.documentElement.outerHTML, JSON.stringify(localStorage), JSON.stringify(sessionStorage)]
+                .some(value => value.includes('fixture-secret'))) return false;
+          return window.trackToFileLocal.configureSpotify('fixture-id', 'fixture-secret', '').then(() => false, () => true);
+        })()`);
+        if (!configured) throw Error('Spotify configuration UI/session boundary failed');
+        console.log('PASS: actual Electron Spotify setup form, parent-only IPC, session-only activation and rejected reconfiguration (no service access)');
+      }
       console.log('PASS: worker uses persistent test profile');
       smokeComplete = true;
       win.close();

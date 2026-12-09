@@ -166,8 +166,45 @@ jobs:
           path: .audit-spotapi-source
           persist-credentials: false
       - name: Compare exact SpotAPI wheel to pinned source without executing it
+        id: spotapi_evidence
         if: matrix.spotdl == '4.6.0'
         run: python tools/spotapi_source_evidence.py .audit-spotapi-source .candidate-wheels audit-output/spotapi-source.json
+      - name: Build published SpotAPI source candidate and test actual runtime offline
+        if: always() && runner.os == 'Linux' && matrix.spotdl == '4.6.0' && steps.spotapi_evidence.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          mkdir -p .spotapi-source-build audit-output
+          source=.spotapi-source-build/spotapi-1.2.8.tar.gz
+          curl --fail --location --proto '=https' --max-time 60 --output "$source" https://files.pythonhosted.org/packages/d5/b6/fe67cb2df5545999ae006f7664de00f55af9ebff65783bf8abd727a0ff90/spotapi-1.2.8.tar.gz
+          echo "8535c820522e05e6959742e9e636d52a3c151b37130460ff47a46cae283577a1  $source" | sha256sum --strict -c -
+          printf '%s\n' 'setuptools==82.0.1 --hash=sha256:a59e362652f08dcd477c78bb6e7bd9d80a7995bc73ce773050228a348ce2e5bb' > .spotapi-source-build/build-requirements.txt
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r .spotapi-source-build/build-requirements.txt -d .spotapi-source-build
+          python -m venv .spotapi-source-build/venv
+          .spotapi-source-build/venv/bin/python -m pip install --no-index --no-deps --require-hashes --find-links .spotapi-source-build -r .spotapi-source-build/build-requirements.txt
+          # Never execute the mismatching PyPI wheel as the source candidate.
+          # The published source build runs as the runner user without networking.
+          sudo unshare --net -- runuser -u "$(id -un)" -- env SOURCE_DATE_EPOCH=1735689600 .spotapi-source-build/venv/bin/python -m pip wheel --no-deps --no-index --no-build-isolation --wheel-dir .spotapi-source-build/built "$source"
+          python - <<'PYTHON'
+          import hashlib, json
+          from pathlib import Path
+          from tools.spotapi_source_evidence import compare
+          root = Path(".spotapi-source-build")
+          wheel, = root.glob("built/spotapi-1.2.8-*.whl")
+          raw = wheel.read_bytes()
+          report = compare(raw, (root / "spotapi-1.2.8.tar.gz").read_bytes())
+          report.update(wheel_sha256=hashlib.sha256(raw).hexdigest(), release_approved=False, live_access_approved=False)
+          Path("audit-output/spotapi-rebuilt.json").write_text(json.dumps(report, indent=2) + "\n")
+          if not report["exact_package_and_license"]:
+              raise SystemExit("Rebuilt wheel does not match the published source package and license")
+          print("PASS: source-built candidate package and license match published source")
+          PYTHON
+          candidate=.candidate-venv/bin/python
+          "$candidate" -m pip uninstall -y spotapi
+          "$candidate" -m pip install --no-index --no-deps .spotapi-source-build/built/spotapi-1.2.8-*.whl
+          "$candidate" -m pip check
+          sudo unshare --net -- runuser -u "$(id -un)" -- env SPOTDL_CANDIDATE=4.6.0 "$candidate" tests/spotdl_contract_m1.py 2>&1 | tee audit-output/spotapi-rebuilt-contract.log
+          # This evidence is not a production lock or approval of private API access.
+          sha256sum .spotapi-source-build/built/*.whl > audit-output/spotapi-rebuilt-wheel.sha256
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

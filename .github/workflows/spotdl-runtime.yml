@@ -10,6 +10,7 @@ on:
       - 'desktop/unix-provider-preview.sh'
       - 'desktop/windows-preview.ps1'
       - 'desktop/windows-wheel-notices.py'
+      - 'desktop/provider-sources.py'
       - 'desktop/windows-alpha-smoke.ps1'
       - 'desktop/windows-alpha.iss'
       - 'tests/spotdl_runtime_m2.py'
@@ -263,6 +264,12 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-provider-installer.log')
           try { & ./desktop/windows-alpha-smoke.ps1 -BuildRoot (Join-Path $env:RUNNER_TEMP 'ttf provider preview') -ProviderCandidate } finally { Stop-Transcript }
+      - name: Collect exact-version upstream provider source archives (evidence only)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & (Join-Path $env:pythonLocation 'python.exe') desktop/provider-sources.py (Join-Path $env:RUNNER_TEMP 'ttf provider preview/wheel-report.json') (Join-Path $env:RUNNER_TEMP 'ttf-provider-sources')
+          if ($LASTEXITCODE -ne 0) { throw 'Provider source archive evidence incomplete' }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -271,6 +278,7 @@ jobs:
             provider-candidate/runtime-candidate.txt
             provider-candidate/inventory.json
             provider-candidate/pip-audit.json
+            ${{ runner.temp }}/ttf-provider-sources/
             ${{ runner.temp }}/ttf-provider-audio.log
             ${{ runner.temp }}/ttf-provider-audio/evidence/
             ${{ runner.temp }}/ttf provider preview/wheel-notices.json

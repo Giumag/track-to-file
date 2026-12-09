@@ -83,7 +83,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: '3.13.18'
+          # Native tests use the available CPython 3.13 patch release; the
+          # source-wheel builder remains pinned to 3.13.18 for reproducibility.
+          python-version: '3.13'
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: spotapi-source-candidate

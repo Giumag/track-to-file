@@ -13,9 +13,12 @@ const t = (key, values) => localText(language, key, values);
 const root = path.resolve(__dirname, '..');
 const launchStarted = Date.now();
 const packagedWindows = app.isPackaged && process.platform === 'win32';
+const packagedUnix = app.isPackaged && ['darwin', 'linux'].includes(process.platform);
 if (packagedWindows) {
   const system = process.env.SystemRoot || 'C:\\Windows';
   process.env.PATH = [path.join(process.resourcesPath, 'ffmpeg'), path.join(system, 'System32'), system].join(path.delimiter);
+} else if (packagedUnix) {
+  process.env.PATH = [path.join(process.resourcesPath, 'ffmpeg'), '/usr/bin', '/bin'].join(path.delimiter);
 }
 const smoke = process.argv.includes('--smoke');
 // The virtual Linux CI display has no dedicated GPU. Normal launches are unchanged.
@@ -101,7 +104,12 @@ function start() {
   delete env.TTF_SMOKE_PROFILE;
   // Normal desktop launches delegate per-user path selection and locking to Python.
   // Developer selects an absolute interpreter path; never from renderer input.
-  const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe') : process.env.TTF_PYTHON;
+  const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe')
+    : packagedUnix ? path.join(process.resourcesPath, 'python', 'bin', 'python3') : process.env.TTF_PYTHON;
+  if (packagedUnix) {
+    for (const key of ['PYTHONHOME', 'PYTHONPATH', 'PYTHONUSERBASE', 'PYTHONSTARTUP', 'PYTHONINSPECT']) delete env[key];
+    env.PYTHONNOUSERSITE = '1';
+  }
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
   if (catalogSmoke) {
     catalogSmokeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-catalog-smoke-'));

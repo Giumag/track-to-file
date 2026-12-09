@@ -5,6 +5,9 @@ on:
       - '.github/workflows/spotdl-runtime.yml'
       - 'spotdl_catalog.py'
       - 'app.py'
+      - 'desktop/main.cjs'
+      - 'desktop/build-audio-ffmpeg.sh'
+      - 'desktop/unix-provider-preview.sh'
       - 'desktop/windows-preview.ps1'
       - 'desktop/windows-alpha-smoke.ps1'
       - 'desktop/windows-alpha.iss'
@@ -67,7 +70,7 @@ jobs:
           - {os: macos-15, arch: ARM64}
           - {os: macos-15-intel, arch: X64}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -132,6 +135,39 @@ jobs:
           else
             "$candidate" tests/spotdl_runtime_m2.py 2>&1 | tee runtime-contract.log
           fi
+      - name: Fetch and authenticate the pinned standalone Python release
+        if: runner.os != 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS:$RUNNER_ARCH" in
+            Linux:X64) target=x86_64-unknown-linux-gnu ;;
+            macOS:X64) target=x86_64-apple-darwin ;;
+            macOS:ARM64) target=aarch64-apple-darwin ;;
+            *) exit 1 ;;
+          esac
+          mkdir -p "$RUNNER_TEMP/ttf-python-evidence"
+          asset="cpython-3.13.18+20261208-$target-install_only.tar.gz"
+          gh release download 20261208 --repo astral-sh/python-build-standalone --pattern "$asset" --dir "$RUNNER_TEMP/ttf-python-evidence"
+          gh attestation verify "$RUNNER_TEMP/ttf-python-evidence/$asset" --repo astral-sh/python-build-standalone --signer-workflow astral-sh/python-build-standalone/.github/workflows/release.yml --format json > "$RUNNER_TEMP/ttf-python-evidence/attestation.json"
+          (cd "$RUNNER_TEMP/ttf-python-evidence" && shasum -a 256 "$asset" > SHA256SUMS.txt)
+      - name: Prepare native build tools
+        if: runner.os != 'Windows'
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get update
+            sudo apt-get install -y build-essential pkg-config gnupg xvfb xauth
+          else
+            command -v gpg >/dev/null || brew install gnupg
+            command -v pkg-config >/dev/null || brew install pkgconf
+          fi
+      - name: Assemble and test the relocated internal Unix bundle
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/ttf-python-evidence" && shasum -a 256 -c SHA256SUMS.txt)
+          bash desktop/unix-provider-preview.sh "$RUNNER_TEMP/ttf-unix-preview" "$RUNNER_TEMP/ttf-python-evidence/"*.tar.gz .source-wheel runtime-candidate.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -139,6 +175,10 @@ jobs:
           path: |
             runtime-candidate.txt
             runtime-contract.log
+            ${{ runner.temp }}/ttf-python-evidence/attestation.json
+            ${{ runner.temp }}/ttf-python-evidence/SHA256SUMS.txt
+            ${{ runner.temp }}/ttf-unix-preview/evidence/
+            ${{ runner.temp }}/ttf-unix-preview/audio/evidence/
           if-no-files-found: warn
           retention-days: 7
   windows-embedded-runtime:

@@ -9,7 +9,7 @@ const { localText } = require('../static/local-preview-i18n.js');
 let language = 'en';
 const t = (key, values) => localText(language, key, values);
 
-// Development-only desktop spike. No online provider runtime.
+// Desktop shell; only the approved catalog and explicit audio sources are enabled.
 const root = path.resolve(__dirname, '..');
 const launchStarted = Date.now();
 const packagedWindows = app.isPackaged && process.platform === 'win32';
@@ -31,11 +31,11 @@ const catalogSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-
 let catalogSmokeRoot;
 const previewFixture = previewSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-fixture'));
 if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke, catalogSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const previewCatalog = catalogSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-catalog'));
+const previewCatalog = catalogSmoke || profileSmoke || (!smoke && !previewFixture && !process.argv.includes('--local-export'));
 if (previewCatalog && previewFixture) throw Error('Incompatible preview modes');
-const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && !previewCatalog && (packagedWindows || process.argv.includes('--local-export')));
+const localExport = localMenuSmoke || (!smoke && !previewFixture && !previewCatalog && process.argv.includes('--local-export'));
 const localExportEnabled = localExport || previewCatalog;
-const persistentProfile = localExport && (!smoke || profileSmoke);
+const persistentProfile = localExportEnabled && (!smoke || profileSmoke);
 const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
@@ -99,7 +99,7 @@ function start() {
     env.TTF_DATA_ROOT = testProfile;
   }
   delete env.TTF_SMOKE_PROFILE;
-  // Normal local export delegates per-user path selection and locking to Python.
+  // Normal desktop launches delegate per-user path selection and locking to Python.
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe') : process.env.TTF_PYTHON;
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
@@ -143,7 +143,7 @@ function installLocalMenu(origin) {
     if (!response.ok) throw Error(data.error || 'Export request failed');
     return data;
   };
-  const convert = async (format, catalog = null) => {
+  const convert = async (format, catalog = null, bitrate = 'auto') => {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
@@ -154,9 +154,9 @@ function installLocalMenu(origin) {
       if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
         message: online ? t('Acquire {count} CC0 MP3 file(s) from Commons and convert to {format}?', {count: online.length, format: format.toUpperCase()}) : t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
-        detail: (catalog ? catalog.catalog_url + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
+        detail: (format === 'mp3' ? t(bitrate === 'auto' ? (catalog ? 'MP3 Auto: no audio re-encoding; catalog tags updated.' : 'MP3 Auto: preserve the original bytes.') : 'MP3 re-encoding does not improve the source quality.') + (bitrate === 'auto' ? '' : ' ' + bitrate) + '\n' : '') + (catalog ? catalog.catalog_url + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
-      await request('', { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, ...(catalog || {}) });
+      await request('', { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, bitrate, ...(catalog || {}) });
       let state;
       do {
         state = await request();
@@ -173,14 +173,14 @@ function installLocalMenu(origin) {
       return 'error';
     } finally {
       localBusy = false;
-      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — ' + t('offline prototype')); }
+      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle(previewCatalog ? 'Track to File' : 'Track to File — ' + t('offline prototype')); }
     }
   };
-  const formats = ['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
+  const formats = ['mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: t('File'), submenu: [
-      ...(!previewCatalog ? [{ label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) }] : []),
+      { label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
       { label: t('Cancel export after current file'), click: async () => {
         try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
       } },
@@ -255,7 +255,7 @@ app.whenReady().then(async () => {
     } finally { pickerOpen = false; }
   });
   win = new BrowserWindow({ width: 1120, height: 800, minWidth: 720, minHeight: 520,
-    title: 'Track to File — ' + t('offline prototype'), show: false,
+    title: previewCatalog ? 'Track to File' : 'Track to File — ' + t('offline prototype'), show: false,
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, webviewTag: false, devTools: false } });
@@ -275,24 +275,25 @@ app.whenReady().then(async () => {
   const catalogSmokeFixture = catalogSmoke ? require('./catalog_smoke.cjs')(catalogSmokeRoot) : null;
   if (catalogSmokeFixture) localDialogs = catalogSmokeFixture.dialogs;
   const localActions = localExportEnabled ? installLocalMenu(origin) : null;
+  const validQuality = (format, bitrate) => ['mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) &&
+    ['auto', '128k', '192k', '256k', '320k'].includes(bitrate) && (format === 'mp3' || bitrate === 'auto');
   if (previewCatalog) ipcMain.handle('ttf:convert-catalog', (event, ...args) => {
-    const [format, url, catalog_url, commons_urls] = args;
+    const [format, url, catalog_url, commons_urls, bitrate] = args;
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame.url !== screenUrl || ![3, 4].includes(args.length) ||
-        (args.length === 4 && (!Array.isArray(commons_urls) || commons_urls.length < 1 || commons_urls.length > 20 ||
+        event.senderFrame.url !== screenUrl || args.length !== 5 ||
+        (commons_urls !== null && (!Array.isArray(commons_urls) || commons_urls.length < 1 || commons_urls.length > 20 ||
           commons_urls.some(value => typeof value !== 'string' || value.length > 2048 || !value.startsWith('https://commons.wikimedia.org/wiki/File:')))) ||
-        !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) ||
+        !validQuality(format, bitrate) ||
         typeof url !== 'string' || url.length > 2048 || typeof catalog_url !== 'string' ||
         !/^https:\/\/musicbrainz\.org\/(recording|release)\/[0-9a-f-]{36}$/.test(catalog_url))
       throw Error('Untrusted catalog export request');
-    return localActions.convert(format, {url, catalog_url, ...(args.length === 4 ? {commons_urls} : {})});
+    return localActions.convert(format, {url, catalog_url, ...(commons_urls !== null ? {commons_urls} : {})}, bitrate);
   });
-  if (localScreen) ipcMain.handle('ttf:convert-local', (event, ...args) => {
+  if (localScreen || previewCatalog) ipcMain.handle('ttf:convert-local', (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame.url !== screenUrl || args.length !== 1 ||
-        !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(args[0]))
+        event.senderFrame.url !== screenUrl || args.length !== 2 || !validQuality(...args))
       throw Error('Untrusted local export request');
-    return localActions.convert(args[0]);
+    return localActions.convert(args[0], null, args[1]);
   });
   win.show();
   if (packagedWindows && smoke) {
@@ -365,7 +366,11 @@ app.whenReady().then(async () => {
       const expected = path.join(fs.realpathSync(process.env.TTF_SMOKE_PROFILE), 'downloads');
       if (path.normalize(system.downloads) !== expected || !fs.statSync(expected).isDirectory())
         throw Error('Persistent profile not used by worker');
+      if (!await win.webContents.executeJavaScript("!!document.querySelector('#localConvertBtn') && !!document.querySelector('#spotifyUrl')")) throw Error('Unified profile screen missing');
       console.log('PASS: worker uses persistent test profile');
+      smokeComplete = true;
+      win.close();
+      return;
     }
     if (crashSmoke) {
       crashRequested = true;

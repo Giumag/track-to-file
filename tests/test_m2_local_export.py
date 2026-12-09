@@ -35,7 +35,7 @@ def main():
         # The planner returns canonical paths; Windows temporary paths may use
         # short names or aliases even when they identify the same directory.
         assert destination == output.resolve(strict=True), (destination, output)
-        for invalid in [dict(files=[]), dict(files=['relative.mp3']), dict(files=[str(sentinel)]), dict(destination=str(app.BASE_DIR)), dict(destination=str(output / 'missing')), dict(format='mp3'), dict(destination='relative')]:
+        for invalid in [dict(files=[]), dict(files=['relative.mp3']), dict(files=[str(sentinel)]), dict(destination=str(app.BASE_DIR)), dict(destination=str(output / 'missing')), dict(format='unsupported'), dict(format='mp3', bitrate='999k'), dict(bitrate='320k'), dict(destination='relative')]:
             try:
                 app.local_export_plan({**payload, **invalid})
             except (ValueError, OSError):

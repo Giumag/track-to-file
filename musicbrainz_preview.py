@@ -168,7 +168,12 @@ def catalog_manifest(preview):
             for position, track in enumerate(tracks, 1):
                 if not isinstance(track, dict) or track.get("position") != position or len(rows) >= 500:
                     raise CatalogError("Incomplete, unordered or oversized track list.")
-                rows.append(_row(track, track.get("recording"), disc, position, album, len(rows) + 1))
+                row = _row(track, track.get("recording"), disc, position, album, len(rows) + 1)
+                row.update(album_artist=_artists(data), disc_count=len(media), tracks_count=len(tracks))
+                date = data.get("date")
+                if isinstance(date, str) and re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}){0,2}", date):
+                    row["date"] = date
+                rows.append(row)
         if len({r["track_mbid"] for r in rows}) != len(rows):
             raise CatalogError("Duplicate release track identifier.")
     return {"source": "musicbrainz", "canonical_url": preview["canonical_url"], "catalog_url": preview["catalog_url"],

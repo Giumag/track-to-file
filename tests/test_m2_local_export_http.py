@@ -68,6 +68,25 @@ def main():
                 assert time.monotonic() < deadline
                 time.sleep(0.05)
             assert result['status'] == 'done' and result['completed'] == 1, result
+            for invalid in ({**payload, 'format': 'mp3', 'bitrate': '999k'}, {**payload, 'bitrate': '320k'}):
+                assert call(path, parent, invalid)[0] == 400
+            for bitrate in ('auto', '192k'):
+                assert call(path, parent, {**payload, 'format': 'mp3', 'bitrate': bitrate})[0] == 200
+                deadline = time.monotonic() + 15
+                while True:
+                    code, result = call(path, parent)
+                    assert code == 200
+                    if result['status'] != 'running':
+                        break
+                    assert time.monotonic() < deadline
+                    time.sleep(.05)
+                assert result['status'] == 'done' and result['completed'] == 1 and result['bitrate'] == bitrate, result
+                target = Path(result['folder']) / source.name
+                assert File(target).tags['TIT2'].text[0] == 'Local'
+                if bitrate == 'auto':
+                    assert hashlib.sha256(target.read_bytes()).hexdigest() == original
+                else:
+                    assert abs(File(target).info.bitrate - 192000) <= 1000
             proc.stdin.close()
             assert proc.wait(timeout=10) == 0
             shutil.rmtree(state)

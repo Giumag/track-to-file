@@ -12,6 +12,7 @@ from urllib.error import URLError
 from urllib.parse import parse_qs, urlsplit
 
 from test_m2_catalog_export import app, fixture, row, FIRST, URL, CATALOG
+from mutagen import File
 import commons_audio as commons
 
 PAGE = 'https://commons.wikimedia.org/wiki/File:Fixture.mp3'
@@ -99,7 +100,16 @@ def live_transport():
     page = 'https://commons.wikimedia.org/wiki/File:En-us-en_passant.mp3'
     with tempfile.TemporaryDirectory() as temp:
         try:
-            paths, evidence = commons.acquire([page], Path(temp), lambda: False)
+            original_info = commons._file_info
+            def inspect_info(record, title, remaining=commons.MAX_TOTAL):
+                try:
+                    return original_info(record, title, remaining)
+                except ValueError:
+                    # Public fixture only; log observed API evidence without relaxing the gate.
+                    print('Live probe original URL:', repr(record.get('imageinfo', [{}])[0].get('url'))[:512])
+                    raise
+            with patch.object(commons, '_file_info', side_effect=inspect_info):
+                paths, evidence = commons.acquire([page], Path(temp), lambda: False)
         except (URLError, TimeoutError) as exc:
             print(f'::warning::BLOCKED live Commons transport: {exc}')
             return
@@ -126,7 +136,16 @@ def main():
                     pass
                 else:
                     raise AssertionError(invalid)
+        utm = '?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original'
+        target = root / 'tracking'
+        target.mkdir()
+        with patch.object(commons, '_open', side_effect=transport(response(audio, url=MEDIA + utm), audio)):
+            paths, evidence = commons.acquire([PAGE], target, lambda: False)
+            assert paths[0].read_bytes() == audio and evidence[0]['media'] == MEDIA
         cases = [({'extmetadata': {}}, audio, 1),
+                 ({'url': MEDIA + '?other=value'}, audio, 1),
+                 ({'url': MEDIA + utm + '&utm_source=evil'}, audio, 1),
+                 ({'url': MEDIA + utm + '#fragment'}, audio, 1),
                  ({'extmetadata': {'LicenseUrl': {'value': LICENSE}, 'LicenseShortName': {'value': 'CC0'}, 'Restrictions': {'value': 'restricted'}}}, audio, 1),
                  ({'url': MEDIA.replace('upload.wikimedia.org', '127.0.0.1')}, audio, 1),
                  ({'mime': 'text/html'}, audio, 1), ({'size': commons.MAX_FILE + 1}, audio, 1),
@@ -161,6 +180,7 @@ def main():
             assert app.exports[job]['status'] == expected, app.exports[job]
             if expected == 'done':
                 assert sorted(p.name for p in folder.glob('*.flac')) == ['001 - First.flac', '002 - Repeat.flac']
+                assert [File(p).tags['title'][0] for p in sorted(folder.glob('*.flac'))] == ['First', 'Repeat']
                 evidence = json.loads((folder / 'sources.json').read_text())
                 assert evidence['sources'][0]['sha256'] == hashlib.sha256(audio).hexdigest()
                 assert evidence['outputs'] == {'001 - First.flac': '001.mp3', '002 - Repeat.flac': '001.mp3'}

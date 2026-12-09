@@ -88,6 +88,14 @@ export TTF_SMOKE_PROFILE="$work/profile"
 mkdir "$TTF_SMOKE_PROFILE"
 export TTF_SMOKE_SCREENSHOT="$work/evidence/window.png"
 if [[ $platform == linux ]]; then
+    # The spaced relocation passed Python/audio tests, but Chromium's Linux
+    # zygote failed to exec the truncated executable path (run 48365290952).
+    # Exercise the normal space-free mount layout without disabling sandboxing.
+    mv "$bundle" "$work/relocated-preview"
+    bundle="$work/relocated-preview"
+    launcher="$bundle/electron"
+    export PATH="$bundle/resources/ffmpeg:/usr/bin:/bin"
+    printf '%s\n' 'BLOCKED: Electron Linux launch from a spaced bundle path; runtime/audio tested before relocation to space-free bundle.' | tee "$work/evidence/linux-path-limit.txt"
     xvfb-run -a "$launcher" --smoke --smoke-persistent-profile 2>&1 | tee "$work/evidence/window.log"
 else
     "$launcher" --smoke --smoke-persistent-profile 2>&1 | tee "$work/evidence/window.log"

@@ -15,7 +15,8 @@ New-Item -ItemType Directory -Path $installerDir | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
 $setup = Join-Path $installerDir 'Track-to-File-0.1.0-alpha.1-windows-x64.exe'
 Write-Host "INSTALLER_BYTES $((Get-Item -LiteralPath $setup).Length)"
-Write-Host "INSTALLER_SHA256 $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"
+$testedHash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash
+Write-Host "INSTALLER_SHA256 $testedHash"
 $log = Join-Path $BuildRoot 'install.log'
 $p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="{0}"' -f $install),('/LOG="{0}"' -f $log)) -PassThru -Wait
 if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
@@ -40,4 +41,12 @@ $uninstallLog = Join-Path $BuildRoot 'uninstall.log'
 $p = Start-Process -FilePath (Join-Path $install 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="{0}"' -f $uninstallLog)) -PassThru -Wait
 if ($p.ExitCode -ne 0) { throw "Uninstaller exit $($p.ExitCode)" }
 if ((Test-Path -LiteralPath $exe) -or (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne 'preserve') { throw 'Uninstall failed or removed user-owned file' }
+# Only emit a release-candidate manifest after installation and uninstall succeed.
+if ((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash -ne $testedHash) { throw 'Tested installer changed during smoke' }
+$sourceArchive = Join-Path $BuildRoot 'Track-to-File-alpha-corresponding-sources.zip'
+$sourceHash = (Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash
+Set-Content -LiteralPath (Join-Path $BuildRoot 'alpha-SHA256SUMS.txt') -Encoding ascii -Value @(
+    "$($testedHash.ToLowerInvariant())  installer/$(Split-Path $setup -Leaf)",
+    "$($sourceHash.ToLowerInvariant())  $(Split-Path $sourceArchive -Leaf)"
+)
 Write-Host 'PASS: internal Windows installer, installed local conversion and uninstall preserving unowned file (no distribution)'

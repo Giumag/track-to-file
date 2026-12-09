@@ -10,10 +10,20 @@ on:
       - 'THIRD_PARTY_NOTICES.md'
       - '.github/workflows/audio-ffmpeg.yml'
   workflow_dispatch:
+    inputs:
+      retain_tested_installer:
+        description: 'Retain the tested unsigned alpha and corresponding sources (only after redistribution review)'
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
+  release-sources:
+    if: github.event_name == 'workflow_dispatch' && inputs.retain_tested_installer
+    uses: ./.github/workflows/alpha-release-evidence.yml
   windows-audio-ffmpeg:
+    needs: release-sources
+    if: ${{ !cancelled() && (needs.release-sources.result == 'success' || needs.release-sources.result == 'skipped') }}
     runs-on: windows-2025
     timeout-minutes: 45
     steps:
@@ -103,4 +113,15 @@ jobs:
             ${{ runner.temp }}/ttf-audio-ffmpeg/evidence/
             ${{ runner.temp }}/ttf-audio-ffmpeg/sources/
           if-no-files-found: warn
+          retention-days: 7
+      - name: Retain tested unsigned installer and matching source kit
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.retain_tested_installer && needs.release-sources.result == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: windows-x64-offline-alpha-candidate
+          path: |
+            ${{ runner.temp }}/ttf audio preview/installer/Track-to-File-0.1.0-alpha.1-windows-x64.exe
+            ${{ runner.temp }}/ttf audio preview/Track-to-File-alpha-corresponding-sources.zip
+            ${{ runner.temp }}/ttf audio preview/alpha-SHA256SUMS.txt
+          if-no-files-found: error
           retention-days: 7

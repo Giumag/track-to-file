@@ -7,6 +7,7 @@ on:
       - 'desktop/windows-preview-requirements.txt'
       - 'desktop/windows-preview.ps1'
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:

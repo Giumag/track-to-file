@@ -77,6 +77,16 @@ cp "$work/lame-4.0/LICENSE" "$out/evidence/licenses/LAME-LICENSE"
 cp "$work/libogg-1.3.6/COPYING" "$out/evidence/licenses/libogg-COPYING"
 cp "$work/libvorbis-1.3.7/COPYING" "$out/evidence/licenses/libvorbis-COPYING"
 cp "$work/opus-1.6.1/COPYING" "$out/evidence/licenses/Opus-COPYING"
+# Static runtime code can be present even without an imported toolchain DLL.
+# Retain the notices from the exact installed MSYS2 packages, not upstream main.
+for runtime in crt gcc libgcc libwinpthread; do
+    license_dir="/ucrt64/share/licenses/$runtime"
+    [[ -d "$license_dir" ]]
+    cp -R "$license_dir" "$out/evidence/licenses/$runtime"
+done
+for notice in crt/COPYING.MinGW-w64-runtime.txt gcc/COPYING.RUNTIME gcc/COPYING3 libgcc/COPYING.RUNTIME libwinpthread/COPYING; do
+    [[ -s "$out/evidence/licenses/$notice" ]]
+done
 ./ffmpeg.exe -L > "$out/evidence/ffmpeg-license.txt" 2>&1
 objdump -p "$out/ffmpeg.exe" | grep 'DLL Name:' > "$out/evidence/imports.txt"
 # No MSYS2 or MinGW helper DLL should be required at runtime.

@@ -28,7 +28,8 @@ fetch https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz ffmpeg-9.1.tar.xz
 fetch https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz.asc ffmpeg-9.1.tar.xz.asc
 fetch https://ffmpeg.org/ffmpeg-devel.asc ffmpeg-devel.asc
 export GNUPGHOME="$work/gnupg"
-mkdir -m 700 "$GNUPGHOME"
+# The disposable parent was created by mktemp; MSYS2 on NTFS may reject chmod.
+mkdir "$GNUPGHOME"
 gpg --batch --import "$out/sources/ffmpeg-devel.asc"
 gpg --batch --no-auto-key-retrieve --status-fd 1 --verify "$out/sources/ffmpeg-9.1.tar.xz.asc" "$out/sources/ffmpeg-9.1.tar.xz" > "$out/evidence/ffmpeg-signature.txt"
 awk '$2=="VALIDSIG" {n++; if ($NF!="FCF986EA15E6E293A5644F10B4322F04D67658D8") bad=1} $2~/^(BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY)$/ {bad=1} END {exit !(n==1 && !bad)}' "$out/evidence/ffmpeg-signature.txt"

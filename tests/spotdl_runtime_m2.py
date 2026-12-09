@@ -135,6 +135,110 @@ def main():
         print('PASS: actual pinned runtime imports, five provider classes, official client selection; synthetic metadata, no live acquisition')
 
 
+def loopback_only(event, args):
+    if event in {'socket.connect', 'socket.sendto'}:
+        address = args[1]
+        if isinstance(address, tuple) and address[0] not in {'127.0.0.1', '::1'}:
+            raise RuntimeError('External network forbidden in audio fixture')
+    if event in {'socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyaddr'}:
+        if args[0] not in {None, 'localhost', '127.0.0.1', '::1'}:
+            raise RuntimeError('External DNS forbidden in audio fixture')
+
+def audio_fixture_client():
+    fixture = FixtureClient()
+    fixture.tracks[0]['name'] = 'Fixture tone'
+    return fixture
+
+
+def enable_cli_fixture():
+    """Only in the test child: replace Spotify metadata and the unrelated YTM probe."""
+    sys.addaudithook(loopback_only)
+    from spotdl.utils import spotify as backend
+    import importlib
+    entry = importlib.import_module('spotdl.console.entry_point')
+    backend._init_official_spotify_client = lambda **kwargs: audio_fixture_client()
+    backend._init_free_spotify_client = lambda **kwargs: (_ for _ in ()).throw(AssertionError('Free client forbidden'))
+    entry.check_ytmusic_connection = lambda: True
+
+
+def desktop_worker_contract(app, root, source, good, requests):
+    """Real Flask admission, original worker, actual CLI child and loopback audio."""
+    import hashlib
+    import time
+    from mutagen.id3 import ID3
+    from mutagen.mp3 import MP3
+    from spotdl.utils import spotify as backend
+
+    destination = root / 'selected music'
+    destination.mkdir()
+    data = root / 'desktop-data'
+    jobs_root = data / 'jobs'
+    jobs_root.mkdir(parents=True)
+    credentials = ('fixture-id', 'fixture-secret', '')
+    session, parent = 'ab' * 32, 'cd' * 32
+    auth = {app.SESSION_HEADER: session}
+    parent_auth = {**auth, 'X-Track-To-File-Local-Export': parent}
+    url = ROOT + 'track/FixtureA'
+    payload = dict(url=url, destination_root=str(destination.resolve()), layout='flat', bitrate='192k')
+    original = hashlib.sha256(source.read_bytes()).hexdigest()
+    unrelated = destination / 'keep.txt'
+    unrelated.write_text('leave me alone', encoding='utf-8')
+    # Prepend test-only boundary replacements to the *unchanged* production bootstrap.
+    bootstrap = ('import sys; sys.dont_write_bytecode = True; sys.path.insert(0, '
+                 + repr(str(Path(__file__).resolve().parent))
+                 + '); from spotdl_runtime_m2 import enable_cli_fixture; enable_cli_fixture()\n'
+                 + app.OFFICIAL_CLI_BOOTSTRAP)
+    with patch.multiple(app, DESKTOP_SPIKE='preview-catalog', DESKTOP_PREVIEW_CATALOG=True,
+                        SESSION_TOKEN=session, LOCAL_EXPORT_TOKEN=parent, SPOTDL_OFFICIAL=True,
+                        _spotdl_credentials=credentials, OFFICIAL_CLI_BOOTSTRAP=bootstrap,
+                        _direct_catalog_cache=OrderedDict(), DATA_ROOT=data, RUNTIME_ROOT=data,
+                        JOBS_ROOT=jobs_root, INDEX_PATH=data / 'index.json', DOWNLOAD_ROOT=data / 'downloads',
+                        PROVIDER_WORK=root, jobs={}, exports={}, processes={}, desktop_export_closing=False), \
+         patch.object(backend.SpotifyClient, '_instance', None), \
+         patch.object(backend.SpotifyClient, '_use_official_api', False), \
+         patch.object(backend, '_init_official_spotify_client', return_value=audio_fixture_client()), \
+         patch.object(backend, '_init_free_spotify_client', side_effect=AssertionError('Free client forbidden')), \
+         patch.object(app, '_provider_results', return_value=[good]):
+        client = app.app.test_client()
+        base = f'http://127.0.0.1:{app.PORT}'
+        assert client.post('/api/start', json=payload, base_url=base, headers=auth).status_code == 403
+
+        def download():
+            response = client.post('/api/start', json=payload, base_url=base, headers=parent_auth)
+            assert response.status_code == 200, response.get_data(as_text=True)
+            job_id = response.json['job_id']
+            deadline = time.monotonic() + 120
+            while time.monotonic() < deadline:
+                status = client.get('/api/status/' + job_id, base_url=base, headers=auth)
+                assert status.status_code == 200, status.get_data(as_text=True)
+                job = app.safe_job(job_id)
+                if job['status'] not in app.RUNNING_STATUSES:
+                    assert job['status'] == 'done' and job['present_count'] == 1, list(job['logs'])
+                    assert len(job['files']) == 1, job['files']
+                    return job['files'][0]
+                time.sleep(0.1)
+            app.terminate_job_process(job_id)
+            raise AssertionError('Original worker timed out')
+
+        before = len(requests)
+        output = download()
+        assert output.parent == destination.resolve() and output.is_file(), output
+        assert requests[before:] and set(requests[before:]) == {'/tone.wav'}, requests
+        tags = ID3(output)
+        assert tags['TIT2'].text[0] == 'Fixture tone' and tags['WOAS'].url == url
+        assert tags['TSRC'].text[0] == 'USABC2500001'
+        media = MP3(output)
+        assert 1.8 < media.info.length < 2.3 and abs(media.info.bitrate - 192000) <= 1000
+        digest = hashlib.sha256(output.read_bytes()).hexdigest()
+        before = len(requests)
+        assert download() == output and len(requests) == before
+        assert hashlib.sha256(output.read_bytes()).hexdigest() == digest
+        assert hashlib.sha256(source.read_bytes()).hexdigest() == original
+        assert unrelated.read_text(encoding='utf-8') == 'leave me alone'
+        assert len(list(destination.glob('*.mp3'))) == 1
+    print('PASS: parent admission -> original run_spotdl -> actual CLI save/download -> selected MP3, tags, repeated download without overwrite (controlled metadata and audio)')
+
+
 def audio_contract():
     """Use the original matcher and actual spotDL/yt-dlp/FFmpeg on a loopback WAV."""
     import hashlib
@@ -145,15 +249,6 @@ def audio_contract():
     import wave
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-
-    def loopback_only(event, args):
-        if event in {'socket.connect', 'socket.sendto'}:
-            address = args[1]
-            if isinstance(address, tuple) and address[0] not in {'127.0.0.1', '::1'}:
-                raise RuntimeError('External network forbidden in audio fixture')
-        if event in {'socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyaddr'}:
-            if args[0] not in {None, 'localhost', '127.0.0.1', '::1'}:
-                raise RuntimeError('External DNS forbidden in audio fixture')
 
     sys.addaudithook(loopback_only)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -231,6 +326,7 @@ def audio_contract():
                 assert hashlib.sha256(output.read_bytes()).hexdigest() == output_hash
                 assert hashlib.sha256(source.read_bytes()).hexdigest() == original
                 print('PASS: original v3.7 matcher and resolved manifest -> actual spotDL/yt-dlp loopback download, FFmpeg MP3, tags, skip and source preservation')
+                desktop_worker_contract(app, root, source, good, requests)
             finally:
                 if downloader is not None:
                     downloader.loop.close()

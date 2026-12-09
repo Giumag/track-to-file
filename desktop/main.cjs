@@ -656,9 +656,13 @@ app.whenReady().then(async () => {
       input.value = 'cancel-preserves-this';
       button.click();
       await until(() => !button.disabled);
-      return { selected, preserved: input.value === 'cancel-preserves-this', api: Object.keys(window.trackToFileDesktop) };
+      const blocked = await Promise.all([
+        window.trackToFileDesktop.startDownload({}).then(() => false, () => true),
+        window.trackToFileDesktop.downloadAction('/api/cancel/deca0de00001').then(() => false, () => true),
+      ]);
+      return { selected, preserved: input.value === 'cancel-preserves-this', api: Object.keys(window.trackToFileDesktop), blocked };
     })()`);
-    if (picker.selected !== scratch || !picker.preserved || picker.api.join(',') !== 'pickDirectory' || smokePicks !== 2)
+    if (picker.selected !== scratch || !picker.preserved || picker.api.join(',') !== 'pickDirectory,startDownload,downloadAction' || !picker.blocked.every(Boolean) || smokePicks !== 2)
       throw Error('Folder picker IPC/UI smoke failed');
     console.log('PASS: native picker bridge and UI selection/cancel (OS dialog result stubbed)');
     smokeComplete = true;

@@ -265,7 +265,7 @@ def safe_folder_name(name: str) -> str:
     name = re.sub(r"\s+", " ", name).strip(" .")
     if not name:
         name = "Spotify download"
-    if name.upper() in WINDOWS_RESERVED_NAMES:
+    if name.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
         name = f"_{name}"
     return name[:120].rstrip(" .") or "Spotify download"
 
@@ -437,11 +437,12 @@ def choose_download_plan(
     entity_type: str,
     destination_root: Path,
     layout: str,
+    *, export_format=None,
 ) -> dict[str, Any]:
     # Reserve the directory name and update the index atomically. Concurrent
     # album/playlist jobs cannot lose index entries or select the same folder.
     with index_lock:
-        return _choose_download_plan_locked(spotify_url, title, entity_type, destination_root, layout)
+        return _choose_download_plan_locked(spotify_url, title, entity_type, destination_root, layout, export_format=export_format)
 
 
 def _choose_download_plan_locked(
@@ -450,8 +451,11 @@ def _choose_download_plan_locked(
     entity_type: str,
     destination_root: Path,
     layout: str,
+    *, export_format=None,
 ) -> dict[str, Any]:
     key = destination_profile_key(spotify_url, destination_root, layout)
+    if export_format is not None:
+        key = f"desktop-export:{export_format}:{key}"
     index = _read_index_unlocked()
     mapped = dict(index.get(key) or {})
     dedicated = layout in DEDICATED_LAYOUTS
@@ -480,6 +484,8 @@ def _choose_download_plan_locked(
     scope_root = destination_root / content_folder if content_folder else destination_root
     if not path_is_within(scope_root, destination_root):
         raise ValueError("La sottocartella punta fuori dalla destinazione selezionata.")
+    if export_format is not None and (scope_root.resolve() != scope_root or any(path_is_within(scope_root, p) for p in (BASE_DIR, DATA_ROOT))):
+        raise ValueError("Output folder overlaps application data.")
     scope_root.mkdir(parents=True, exist_ok=True)
 
     mapped.update(
@@ -494,6 +500,9 @@ def _choose_download_plan_locked(
             "last_used": now_ts(),
         }
     )
+    if export_format is not None:
+        mapped.update(export_format=export_format)
+        mapped.setdefault("files", [])
     mapped.setdefault("created_at", now_ts())
     if not dedicated and "files" not in mapped:
         # A shared destination must never fall back to scanning the whole music library.
@@ -501,12 +510,12 @@ def _choose_download_plan_locked(
     index[key] = mapped
     _write_index_unlocked(index)
 
-    existing_files = indexed_entry_files(mapped)
+    existing_files = indexed_entry_files(mapped) if export_format is None else []
     scan_root = scope_root if dedicated else destination_root
     baseline = {
         str(path.resolve(strict=False)): file_signature(path)
         for path in scan_layout_mp3s(scan_root, layout)
-    } if not dedicated else {}
+    } if not dedicated and export_format is None else {}
 
     return {
         "index_key": key,
@@ -705,22 +714,21 @@ def apply_music_templates_files(files: list[Path], entity_type: str, title: str)
         apply_music_folder_template(directory, entity_type, title)
 
 
+def layout_directory(root, layout, album, artist, album_artist):
+    if layout == "album":
+        return root / album
+    if layout == "artist":
+        return root / artist
+    if layout in {"artist_album", "content_artist_album"}:
+        return root / album_artist / album
+    return root
+
+
 def output_template_for(plan: dict[str, Any], entity_type: str, options: dict[str, Any]) -> str:
     layout = str(plan.get("layout") or "content")
     root: Path = plan["archive_root"] if layout in DEDICATED_LAYOUTS else plan["destination_root"]
 
-    if layout in {"content", "flat"}:
-        directory = root
-    elif layout == "album":
-        directory = root / "{album}"
-    elif layout == "artist":
-        directory = root / "{artist}"
-    elif layout == "artist_album":
-        directory = root / "{album-artist}" / "{album}"
-    elif layout == "content_artist_album":
-        directory = root / "{album-artist}" / "{album}"
-    else:  # Defensive fallback: the API validates this before starting.
-        directory = root
+    directory = layout_directory(root, layout, "{album}", "{artist}", "{album-artist}")
 
     if entity_type == "playlist" and options.get("playlist_numbering", False):
         filename = "{list-position} {title}.{output-ext}"
@@ -3074,7 +3082,7 @@ def api_cancel(job_id: str):
     return jsonify({"ok": True, "process_stopped": stopped})
 
 
-# Local export is a separate job: no network, no changes to the MP3 index.
+# Desktop export shares one job slot; catalog profiles use explicit output membership.
 exports: dict[str, dict[str, Any]] = {}
 exports_lock = threading.Lock()
 desktop_export_closing = False
@@ -3091,8 +3099,9 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
             if row.get("state") == "ready" and row.get("file_path") in by_path}
 
 
-def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto", metadata=None):
+def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto", metadata=None, index_plan=None):
     canceled = False
+    published = []
     try:
         for relative, path in files.items():
             with exports_lock:
@@ -3102,7 +3111,7 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                 exports[job_id]["current"] = path.name
             try:
                 target = (folder / relative).with_suffix("." + fmt)
-                if not path_is_within(target, folder):
+                if not path_is_within(target, folder) or (index_plan is not None and (target.parent.resolve() != target.parent or any(path_is_within(target, p) for p in (BASE_DIR, DATA_ROOT)))):
                     raise ValueError("Percorso di esportazione non valido")
                 if metadata is not None:
                     export_audio(path, target, fmt, ffmpeg, bitrate, metadata=metadata[relative])
@@ -3110,12 +3119,24 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                     export_audio(path, target, fmt, ffmpeg, bitrate)
                 else:
                     export_audio(path, target, fmt, ffmpeg)
+                published.append(target)
                 with exports_lock:
                     exports[job_id]["completed"] += 1
             except Exception as exc:
                 with exports_lock:
                     exports[job_id]["errors"].append(f"{path.name}: {exc}")
     finally:
+        if index_plan is not None and published:
+            try:
+                with index_lock:
+                    root = index_plan["destination_root"]
+                    current = _read_index_unlocked().get(index_plan["index_key"], {})
+                    previous = [root / p for p in current.get("files", []) if isinstance(p, str) and not Path(p).is_absolute()
+                                and Path(p).suffix.lower() == "." + fmt and path_is_within(root / p, root) and (root / p).is_file()]
+                    _update_index_files_locked(index_plan, previous + published)
+            except (OSError, RuntimeError) as exc:
+                with exports_lock:
+                    exports[job_id]["errors"].append(f"Index update: {exc}")
         if cleanup is not None:
             try:
                 cleanup()
@@ -3285,7 +3306,48 @@ def catalog_export_plan(payload):
         files = catalog_export_files(manifest, files.values())
     except (MutagenError, UnicodeError) as exc:
         raise ValueError("Unreadable audio or identity tags.") from exc
-    return files, destination, fmt, catalog_export_metadata(files, manifest)
+    return files, destination, fmt, catalog_export_metadata(files, manifest), manifest
+
+
+def catalog_layout_plan(payload, destination, files, metadata, manifest):
+    """Use v3.7 layout profiles and naming; reserve names without overwriting."""
+    layout = payload["layout"]
+    fmt = payload["format"]
+    if not isinstance(layout, str) or layout not in OUTPUT_LAYOUTS:
+        raise ValueError("Invalid output layout.")
+    plan = choose_download_plan(manifest["canonical_url"], manifest["title"],
+                                "album" if manifest["catalog_url"].startswith("https://musicbrainz.org/release/") else "track",
+                                destination, layout, export_format=fmt)
+    folder = plan["archive_root"]
+    names, tags, reserved = {}, {}, {}
+    def component(value, fallback):
+        return safe_folder_name(str(value or fallback))
+    for old, source in files.items():
+        row = metadata[old]
+        artist = component((row.get("artists") or [None])[0], "Unknown artist")
+        album_artist = component((row.get("album_artist") or [artist])[0], "Unknown artist")
+        album = component(row.get("album_name"), "Unknown album")
+        directory = layout_directory(folder, layout, album, artist, album_artist)
+        if directory.resolve() != directory or not path_is_within(directory, folder) or any(path_is_within(directory, p) for p in (BASE_DIR, DATA_ROOT)):
+            raise ValueError("Output folder escapes selected destination.")
+        track, disc = row.get("track_number"), row.get("disc_number") or 1
+        multi = disc > 1 or (row.get("disc_count") or 1) > 1
+        prefix = (f"{disc}-{track:02d} " if multi else f"{track:02d} ") if track else ""
+        stem = safe_filename_component(prefix + row["name"])
+        if stem.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
+            stem = "_" + stem
+        directory_key = str(directory).casefold()
+        if directory_key not in reserved:
+            reserved[directory_key] = {p.name.casefold() for p in directory.iterdir()} if directory.is_dir() else set()
+        used = reserved[directory_key]
+        name, n = stem + "." + fmt, 2
+        while name.casefold() in used:
+            name = f"{stem} ({n}).{fmt}"
+            n += 1
+        used.add(name.casefold())
+        relative = (directory / name).relative_to(folder).as_posix()
+        names[relative], tags[relative] = source, row
+    return folder, names, tags, plan
 
 
 def run_catalog_online_export(payload, folder, fmt, ffmpeg):
@@ -3305,14 +3367,19 @@ def run_catalog_online_export(payload, folder, fmt, ffmpeg):
                 raise ValueError("Provide one Commons source per distinct recording.")
             paths, evidence = acquire(payload["commons_urls"], Path(temp), canceled)
             files = catalog_export_files(manifest, paths)
+            metadata = catalog_export_metadata(files, manifest)
+            plan = None
+            if "layout" in payload:
+                folder, files, metadata, plan = catalog_layout_plan(payload, folder, files, metadata, manifest)
             if canceled():
                 raise InterruptedError("Acquisition canceled.")
-            with (folder / "sources.json").open("x", encoding="utf-8") as output:
+            evidence_name = f"sources-{uuid.uuid4().hex}.json" if plan is not None else "sources.json"
+            with (folder / evidence_name).open("x", encoding="utf-8") as output:
                 json.dump({"sources": evidence, "outputs": {str(Path(name).with_suffix("." + fmt)): path.name for name, path in files.items()},
                            "catalog_url": payload["catalog_url"]}, output, indent=2)
             with exports_lock:
-                exports[LOCAL_EXPORT_JOB].update(total=len(files), current="")
-            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"), metadata=catalog_export_metadata(files, manifest))
+                exports[LOCAL_EXPORT_JOB].update(total=len(files), current="", folder=str(folder))
+            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"), metadata=metadata, index_plan=plan)
     except Exception as exc:
         with exports_lock:
             state = exports[LOCAL_EXPORT_JOB]
@@ -3326,10 +3393,13 @@ def api_local_export():
     try:
         payload = request.get_json(silent=True)
         metadata = None
+        plan = None
+        if isinstance(payload, dict) and "layout" in payload and (not isinstance(payload["layout"], str) or payload["layout"] not in OUTPUT_LAYOUTS or not DESKTOP_PREVIEW_CATALOG or "catalog_url" not in payload):
+            raise ValueError("Invalid catalog output layout.")
         online = isinstance(payload, dict) and "commons_urls" in payload
         if online:
             from commons_audio import titles
-            if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload:
+            if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload or not all(isinstance(payload.get(k), str) for k in ("url", "catalog_url")):
                 raise ValueError("Invalid online catalog export.")
             titles(payload["commons_urls"])
             destination = local_export_destination(payload.get("destination"))
@@ -3337,7 +3407,7 @@ def api_local_export():
         elif isinstance(payload, dict) and ('url' in payload or 'catalog_url' in payload):
             if not DESKTOP_PREVIEW_CATALOG:
                 raise ValueError('Catalog export is not enabled.')
-            files, destination, fmt, metadata = catalog_export_plan(payload)
+            files, destination, fmt, metadata, manifest = catalog_export_plan(payload)
         else:
             files, destination, fmt = local_export_plan(payload)
         bitrate = validate_export_bitrate(fmt, payload.get("bitrate", "auto"))
@@ -3349,14 +3419,19 @@ def api_local_export():
     with exports_lock:
         if desktop_export_closing or exports.get(LOCAL_EXPORT_JOB, {}).get("status") == "running":
             return jsonify({"error": "Export already running or closing."}), 409
-        folder = destination / f"Track to File {fmt.upper()} - {uuid.uuid4().hex[:12]}"
         try:
-            folder.mkdir(exist_ok=False)
-        except OSError as exc:
+            if "layout" in payload:
+                folder = destination
+                if not online:
+                    folder, files, metadata, plan = catalog_layout_plan(payload, destination, files, metadata, manifest)
+            else:
+                folder = destination / f"Track to File {fmt.upper()} - {uuid.uuid4().hex[:12]}"
+                folder.mkdir(exist_ok=False)
+        except (OSError, ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
         exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, errors=[], current="Acquiring Commons audio" if online else "")
         target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
-        threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata}, daemon=True).start()
+        threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata, "index_plan": plan}, daemon=True).start()
     return jsonify({"ok": True})
 
 
@@ -3536,6 +3611,8 @@ def api_library():
         return jsonify({"error": str(exc)}), 409
     rows: list[dict[str, Any]] = []
     for key, entry in index.items():
+        if entry.get("export_format"):
+            continue
         folder = entry_open_folder(entry)
         if not folder.exists():
             continue

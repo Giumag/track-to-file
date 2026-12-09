@@ -65,6 +65,8 @@ module.exports = function catalogSmoke(root) {
       get('catalogExportFormat').dispatchEvent(new Event('change'));
       if (get('catalogMp3Quality').hidden) throw Error('Missing MP3 quality selector');
       get('catalogBitrate').value = '192k';
+      if (get('catalogLayout').options.length !== 6) throw Error('Missing layout choices');
+      get('catalogLayout').value = 'content_artist_album';
       get('commonsDiscoverBtn').click();
       await until(() => get('commonsCandidates').children.length === 1);
       if (get('commonsSources').value) throw Error('Discovery selected a source automatically');
@@ -90,9 +92,12 @@ module.exports = function catalogSmoke(root) {
         assert.equal(state.status, 'done');
         assert.equal(state.completed, 2);
         assert.equal(state.bitrate, '192k');
-        assert.deepEqual(fs.readdirSync(state.folder).filter(n => n.endsWith('.mp3')).sort(), ['001 - First.mp3','002 - Repeat.mp3']);
+        const album = path.join(state.folder, 'Various Artists', 'Album');
+        assert.deepEqual(fs.readdirSync(album).filter(n => n.endsWith('.mp3')).sort(), button === 'commonsExportBtn' ? ['1-01 First (2).mp3','1-01 First.mp3','2-01 Repeat (2).mp3','2-01 Repeat.mp3'] : ['1-01 First.mp3','2-01 Repeat.mp3']);
         if (button === 'commonsExportBtn') {
-          const evidence = JSON.parse(fs.readFileSync(path.join(state.folder, 'sources.json'), 'utf8'));
+          const names = fs.readdirSync(state.folder).filter(n => /^sources-.*\.json$/.test(n));
+          assert.equal(names.length, 1);
+          const evidence = JSON.parse(fs.readFileSync(path.join(state.folder, names[0]), 'utf8'));
           assert.equal(evidence.sources[0].sha256, original);
           assert.equal(evidence.sources[0].page, PAGE);
         }
@@ -100,7 +105,7 @@ module.exports = function catalogSmoke(root) {
     }
     assert.equal(approvals.length, 0);
     assert.equal(hash(), original);
-    assert.equal(fs.readdirSync(output).length, 3);
+    assert.equal(fs.readdirSync(output).length, 2);
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
   }};
 };

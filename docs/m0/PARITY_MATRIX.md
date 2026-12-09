@@ -33,3 +33,7 @@ No row establishes real provider parity or legal permission merely because a moc
 ## P1 desktop preview checkpoint
 
 The opt-in offline demo exposes the existing link/metadata screen through authenticated POST `/api/preview`. `tests/test_m2_preview_fixture.py` covers the synthetic four-type catalog, canonical URL, placeholder (no remote artwork), restricted short redirect, unknown IDs, refresh and denied mutations. The Electron `--smoke-preview` checks actual UI rendering when run. This is fixture scope only; live metadata, artwork, acquisition and full desktop parity remain open. See CI results for observed HTTP and Electron outcomes; do not infer passes from test presence.
+
+## P1 open-catalog increment
+
+The optional MusicBrainz preview resolves exact public track, album and artist URL relationships to titles and catalog IDs. Local mocked transport checks pass; live probe and authenticated route require separate observed evidence. No artwork, playlist enumeration, short-link resolution, Spotify API access or acquisition in this mode. P1 remains partial.

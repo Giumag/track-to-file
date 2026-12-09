@@ -74,6 +74,29 @@ if ($AudioCandidateRoot) {
     foreach ($notice in @('COPYING.LGPLv2.1', 'COPYING.LGPLv3', 'LICENSE.md')) {
         Copy-Item -LiteralPath (Join-Path $evidence $notice) -Destination $ff
     }
+    Copy-Item -LiteralPath (Join-Path $evidence 'licenses') -Destination $ff -Recurse
+    Copy-Item -LiteralPath (Join-Path $evidence 'ffmpeg-license.txt') -Destination $ff
+    # Retain exact audio sources plus the GPL-covered Mutagen source separately.
+    $sourceKit = New-Item -ItemType Directory -Path (Join-Path $build.FullName 'source-kit')
+    Copy-Item -LiteralPath (Join-Path $AudioCandidateRoot 'sources') -Destination (Join-Path $sourceKit.FullName 'audio') -Recurse
+    foreach ($name in @('config.log','config.h','toolchain.txt','binary-sha256.txt','ffmpeg-license.txt','licenses','COPYING.LGPLv2.1','COPYING.LGPLv3','LICENSE.md')) {
+        Copy-Item -LiteralPath (Join-Path $evidence $name) -Destination (Join-Path $sourceKit.FullName 'audio') -Recurse
+    }
+    $mutagen = Fetch-Verified 'https://files.pythonhosted.org/packages/81/e6/64bc71b74eef4b68e61eb921dcf72dabd9e4ec4af1e11891bbd312ccbb77/mutagen-1.47.0.tar.gz' 'mutagen-1.47.0.tar.gz' '719fadef0a978c31b4cf3c956261b3c58b6948b32023078a2117b1de09f0fc99'
+    Copy-Item -LiteralPath $mutagen -Destination $sourceKit.FullName
+    Copy-Item -LiteralPath (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Destination $sourceKit.FullName
+    Copy-Item -LiteralPath (Join-Path $build.FullName 'wheel-report.json') -Destination $sourceKit.FullName
+    & git -C $source archive --format=zip "--output=$($sourceKit.FullName)/track-to-file-source.zip" HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Application source snapshot failed' }
+    $commit = & git -C $source rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source commit' }
+    Set-Content -LiteralPath (Join-Path $sourceKit.FullName 'app-commit.txt') -Encoding ascii -Value $commit
+    $sourceArchive = Join-Path $build.FullName 'Track-to-File-alpha-corresponding-sources.zip'
+    Compress-Archive -Path (Join-Path $sourceKit.FullName '*') -DestinationPath $sourceArchive
+    Write-Host "SOURCE_KIT_SHA256 $((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash)"
+    foreach ($notice in @('LICENSE','LICENSES.chromium.html','resources/python/LICENSE.txt')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $package $notice) -PathType Leaf)) { throw "Missing runtime notice: $notice" }
+    }
     Write-Host "PREVIEW_FFMPEG_SOURCE signed-source-candidate SHA256 $actual"
 } else {
     Expand-Archive -LiteralPath $ffmpeg -DestinationPath (Join-Path $downloads.FullName 'ffmpeg')

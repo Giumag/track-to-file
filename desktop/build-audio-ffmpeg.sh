@@ -71,6 +71,13 @@ make -j"$jobs" ffmpeg.exe
 cp ffmpeg.exe "$out/ffmpeg.exe"
 cp ffbuild/config.log config.h "$out/evidence/"
 cp COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md "$out/evidence/"
+mkdir "$out/evidence/licenses"
+cp "$work/lame-4.0/COPYING" "$out/evidence/licenses/LAME-COPYING"
+cp "$work/lame-4.0/LICENSE" "$out/evidence/licenses/LAME-LICENSE"
+cp "$work/libogg-1.3.6/COPYING" "$out/evidence/licenses/libogg-COPYING"
+cp "$work/libvorbis-1.3.7/COPYING" "$out/evidence/licenses/libvorbis-COPYING"
+cp "$work/opus-1.6.1/COPYING" "$out/evidence/licenses/Opus-COPYING"
+./ffmpeg.exe -L > "$out/evidence/ffmpeg-license.txt" 2>&1
 objdump -p "$out/ffmpeg.exe" | grep 'DLL Name:' > "$out/evidence/imports.txt"
 # No MSYS2 or MinGW helper DLL should be required at runtime.
 if grep -Ei 'DLL Name: (msys-|cygwin|libgcc|libwinpthread|libstdc\+\+|libogg|libvorbis|libopus|libmp3lame)' "$out/evidence/imports.txt"; then

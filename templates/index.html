@@ -47,7 +47,7 @@
       <p>Demo offline: titoli sintetici, nessun accesso a Spotify o acquisizione audio. / Offline demo: synthetic titles, no Spotify access or audio acquisition.</p>
       <p>Link di prova / Sample links: <code>spotify:track:TTFTrack001</code>, <code>spotify:album:TTFAlbum001</code>, <code>spotify:playlist:TTFPlaylist001</code>, <code>spotify:artist:TTFArtist001</code>, <code>https://spotify.link/ttf-demo</code>.</p>
       {% elif preview_catalog %}
-      <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Nessuna acquisizione audio, copertina o ricerca per somiglianza. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. No audio acquisition, artwork or fuzzy search.</p>
+      <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.</p>
       {% endif %}
       {% if preview_fixture or preview_catalog %}<p id="previewStatus" role="status" aria-live="polite"></p>{% endif %}
       <div id="previewCard" class="preview hidden">
@@ -72,6 +72,13 @@
           </select>
           <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
           <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
+          <details>
+            <summary>Sorgenti online autorizzate / Authorized online sources</summary>
+            <label for="commonsSources">Link alle pagine File: MP3 CC0 di Wikimedia Commons, uno per riga / CC0 MP3 file page links, one per line</label>
+            <textarea id="commonsSources" rows="3" maxlength="40980" spellcheck="false" style="width:100%" placeholder="https://commons.wikimedia.org/wiki/File:…mp3"></textarea>
+            <p>Verifica i diritti sulle pagine dei file. Servono ID e durata coerenti; nessuna ricerca audio automatica. / Check rights on the file pages. Matching IDs and duration required; no automatic audio search.</p>
+            <button id="commonsExportBtn" class="input-action" type="button">Acquisisci da Commons ed esporta / Acquire from Commons and export</button>
+          </details>
           <p id="catalogExportStatus" role="status" aria-live="polite"></p>
         </div>
       </section>

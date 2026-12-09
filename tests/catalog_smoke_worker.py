@@ -1,0 +1,62 @@
+"""Fixed synthetic network responses for the developer-only real Electron smoke."""
+import hashlib
+import io
+import json
+import os
+import runpy
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
+
+from mutagen.id3 import ID3, TIT2, UFID, TSRC
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import commons_audio
+import musicbrainz_preview as mb
+from test_m2_catalog_manifest import ID, REC, release
+
+URL = 'https://open.spotify.com/album/ABC123'
+MEDIA = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Fixture.mp3'
+
+
+def main():
+    root = Path(os.environ.pop('TTF_CATALOG_SMOKE_ROOT'))
+    assert root.is_absolute() and root.is_dir() and os.environ.get('TTF_DESKTOP_SPIKE') == 'preview-catalog'
+    source = root / 'Fixture.mp3'
+    subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-nostdin', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-n', str(source)], check=True)
+    tags = ID3(source)
+    tags.add(TIT2(encoding=3, text=['Original fixture']))
+    tags.add(UFID(owner='http://musicbrainz.org', data=ID.encode('ascii')))
+    tags.add(TSRC(encoding=3, text=['USABC2300001']))
+    tags.save(source)
+    audio = source.read_bytes()
+    recording = {**REC, 'length': 1000}
+    catalog = release()
+    for medium in catalog['media']:
+        medium['tracks'][0]['recording'] = recording
+
+    def catalog_json(path, *, wait=False):
+        if path.startswith('url?'):
+            assert parse_qs(urlsplit(path).query)['resource'] == [URL]
+            return {'resource': URL, 'relations': [{'target-type': 'release', 'release': {'id': ID, 'title': 'Album'}}]}
+        assert path.startswith('release/' + ID + '?')
+        return catalog
+
+    def open_url(url):
+        if url.startswith('https://commons.wikimedia.org/w/api.php?'):
+            assert parse_qs(urlsplit(url).query)['titles'] == ['File:Fixture.mp3']
+            info = dict(url=MEDIA, size=len(audio), sha1=hashlib.sha1(audio).hexdigest(), mime='audio/mpeg',
+                        extmetadata={'LicenseUrl': {'value': 'https://creativecommons.org/publicdomain/zero/1.0/'}, 'LicenseShortName': {'value': 'CC0'}})
+            return io.BytesIO(json.dumps({'query': {'pages': [{'ns': 6, 'title': 'File:Fixture.mp3', 'imageinfo': [info]}]}}).encode())
+        assert url == MEDIA
+        return io.BytesIO(audio)
+
+    mb._catalog_json = catalog_json
+    commons_audio._open = open_url
+    runpy.run_path(str(ROOT / 'app.py'), run_name='__main__')
+
+
+if __name__ == '__main__':
+    main()

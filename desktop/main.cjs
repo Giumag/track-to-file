@@ -27,9 +27,11 @@ const exportSmoke = smoke && process.argv.includes('--smoke-export');
 const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
 const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile');
 const previewSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-preview');
+const catalogSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-catalog');
+let catalogSmokeRoot;
 const previewFixture = previewSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-fixture'));
-if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const previewCatalog = !app.isPackaged && !smoke && process.argv.includes('--preview-catalog');
+if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke, catalogSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
+const previewCatalog = catalogSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-catalog'));
 if (previewCatalog && previewFixture) throw Error('Incompatible preview modes');
 const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && !previewCatalog && (packagedWindows || process.argv.includes('--local-export')));
 const localExportEnabled = localExport || previewCatalog;
@@ -101,8 +103,12 @@ function start() {
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe') : process.env.TTF_PYTHON;
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
-  worker = spawn(python, ['-u', path.join(root, 'app.py')], {
-    cwd: root, env, stdio: ['pipe', 'pipe', exportSmoke ? 'inherit' : 'ignore'], windowsHide: true,
+  if (catalogSmoke) {
+    catalogSmokeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-catalog-smoke-'));
+    env.TTF_CATALOG_SMOKE_ROOT = catalogSmokeRoot;
+  }
+  worker = spawn(python, ['-u', path.join(root, catalogSmoke ? 'tests/catalog_smoke_worker.py' : 'app.py')], {
+    cwd: root, env, stdio: ['pipe', 'pipe', exportSmoke || catalogSmoke ? 'inherit' : 'ignore'], windowsHide: true,
   });
   worker.stdin.on('error', () => {});
   return new Promise((resolve, reject) => {
@@ -141,21 +147,22 @@ function installLocalMenu(origin) {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
-      const files = await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
-      if (files.canceled || stopping) return 'canceled';
+      const online = catalog?.commons_urls;
+      const files = online ? null : await localDialogs.showOpenDialog(win, { properties: ['openFile', 'multiSelections'], filters: [{ name: 'MP3', extensions: ['mp3'] }] });
+      if (files?.canceled || stopping) return 'canceled';
       const destination = await localDialogs.showOpenDialog(win, { properties: ['openDirectory'] });
       if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
-        message: t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
-        detail: (catalog ? catalog.catalog_url + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
+        message: online ? t('Acquire {count} CC0 MP3 file(s) from Commons and convert to {format}?', {count: online.length, format: format.toUpperCase()}) : t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
+        detail: (catalog ? catalog.catalog_url + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
-      await request('', { files: files.filePaths, destination: destination.filePaths[0], format, ...(catalog || {}) });
+      await request('', { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, ...(catalog || {}) });
       let state;
       do {
         state = await request();
         if (stopping || win.isDestroyed()) return 'canceled';
         win.setProgressBar(state.completed / state.total);
-        win.setTitle(`Track to File — ${state.completed}/${state.total} ${format.toUpperCase()}`);
+        win.setTitle(`Track to File — ${state.current === 'Acquiring Commons audio' ? t('Acquiring Commons audio') + ' · ' : ''}${state.completed}/${state.total} ${format.toUpperCase()}`);
         if (state.status === 'running') await new Promise(resolve => setTimeout(resolve, 250));
       } while (state.status === 'running');
       await localDialogs.showMessageBox(win, { type: state.status === 'done' ? 'info' : 'warning',
@@ -265,16 +272,20 @@ app.whenReady().then(async () => {
     localSmokeFixture = require('./local_menu_smoke.cjs')(language);
     localDialogs = localSmokeFixture.dialogs;
   }
+  const catalogSmokeFixture = catalogSmoke ? require('./catalog_smoke.cjs')(catalogSmokeRoot) : null;
+  if (catalogSmokeFixture) localDialogs = catalogSmokeFixture.dialogs;
   const localActions = localExportEnabled ? installLocalMenu(origin) : null;
   if (previewCatalog) ipcMain.handle('ttf:convert-catalog', (event, ...args) => {
-    const [format, url, catalog_url] = args;
+    const [format, url, catalog_url, commons_urls] = args;
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame.url !== screenUrl || args.length !== 3 ||
+        event.senderFrame.url !== screenUrl || ![3, 4].includes(args.length) ||
+        (args.length === 4 && (!Array.isArray(commons_urls) || commons_urls.length < 1 || commons_urls.length > 20 ||
+          commons_urls.some(value => typeof value !== 'string' || value.length > 2048 || !value.startsWith('https://commons.wikimedia.org/wiki/File:')))) ||
         !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) ||
         typeof url !== 'string' || url.length > 2048 || typeof catalog_url !== 'string' ||
         !/^https:\/\/musicbrainz\.org\/(recording|release)\/[0-9a-f-]{36}$/.test(catalog_url))
       throw Error('Untrusted catalog export request');
-    return localActions.convert(format, {url, catalog_url});
+    return localActions.convert(format, {url, catalog_url, ...(args.length === 4 ? {commons_urls} : {})});
   });
   if (localScreen) ipcMain.handle('ttf:convert-local', (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
@@ -311,6 +322,13 @@ app.whenReady().then(async () => {
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');
+    if (catalogSmokeFixture) {
+      await catalogSmokeFixture.run(win, localActions.request);
+      fs.rmSync(catalogSmokeRoot, {recursive: true});
+      smokeComplete = true;
+      win.close();
+      return;
+    }
     if (previewSmoke) {
       const observed = await win.webContents.executeJavaScript(`(async () => {
         const input = document.getElementById('spotifyUrl');

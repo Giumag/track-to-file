@@ -1,0 +1,104 @@
+"""Explicit Wikimedia Commons CC0 MP3 acquisition; no search or guessed rights."""
+import hashlib
+import json
+import re
+import time
+from urllib.parse import unquote, urlencode, urlsplit
+from urllib.request import build_opener, Request, ProxyHandler
+
+from musicbrainz_preview import NoRedirect
+
+MAX_FILE = 50 * 1024 * 1024
+MAX_TOTAL = 200 * 1024 * 1024
+UA = "Track-to-File/0.1 (https://github.com/Giumag/track-to-file)"
+
+
+def titles(urls):
+    if not isinstance(urls, list) or not 1 <= len(urls) <= 20:
+        raise ValueError("Select 1–20 Commons file pages.")
+    result = []
+    for url in urls:
+        if not isinstance(url, str) or len(url) > 2048 or any(ord(c) < 33 for c in url):
+            raise ValueError("Invalid Commons file page.")
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.netloc != "commons.wikimedia.org" or parts.query or parts.fragment or not parts.path.startswith("/wiki/File:"):
+            raise ValueError("Use HTTPS Wikimedia Commons File: pages only.")
+        title = unquote(parts.path[len("/wiki/"):], errors="strict").replace("_", " ")
+        if not re.fullmatch(r"File:[^/\\|#?\x00-\x1f\x7f]+\.mp3", title, re.IGNORECASE):
+            raise ValueError("Use original Commons MP3 file pages only.")
+        result.append(title)
+    if len(set(result)) != len(result):
+        raise ValueError("Duplicate Commons file pages.")
+    return result
+
+
+def _open(url):
+    # The caller constructs the API URL or verifies the exact media origin/path.
+    return build_opener(ProxyHandler({}), NoRedirect()).open(Request(url, headers={"User-Agent": UA, "Accept-Encoding": "identity"}), timeout=15)
+
+
+def _read(response, limit, canceled, consume):
+    total = 0
+    deadline = time.monotonic() + 120
+    while True:
+        if canceled():
+            raise InterruptedError("Acquisition canceled.")
+        if time.monotonic() > deadline:
+            raise ValueError("Commons response timed out.")
+        chunk = response.read1(min(65536, limit - total + 1))
+        if not chunk:
+            return total
+        total += len(chunk)
+        if total > limit:
+            raise ValueError("Commons response exceeds size limit.")
+        consume(chunk)
+
+
+def acquire(urls, directory, canceled):
+    """Fetch only exact original CC0 files; return paths and provenance, not identity claims."""
+    sources, evidence, remaining = [], [], MAX_TOTAL
+    for index, title in enumerate(titles(urls), 1):
+        if canceled():
+            raise InterruptedError("Acquisition canceled.")
+        query = urlencode(dict(action="query", format="json", formatversion=2, prop="imageinfo", titles=title,
+                               iiprop="url|size|sha1|mime|extmetadata", iiextmetadatafilter="LicenseUrl|LicenseShortName|Restrictions"))
+        raw = bytearray()
+        with _open("https://commons.wikimedia.org/w/api.php?" + query) as response:
+            _read(response, 1024 * 1024, canceled, raw.extend)
+        data = json.loads(raw)
+        try:
+            page, = data["query"]["pages"]
+            info, = page["imageinfo"]
+            metadata = info["extmetadata"]
+            license_url = metadata["LicenseUrl"]["value"]
+            license_name = metadata["LicenseShortName"]["value"]
+            size, checksum, media = info["size"], info["sha1"], info["url"]
+            if page["ns"] != 6 or page["title"].replace("_", " ") != title:
+                raise ValueError("Commons returned a different file page.")
+        except (KeyError, TypeError, AttributeError) as exc:
+            raise ValueError("Incomplete Commons file evidence.") from exc
+        if license_name not in {"CC0", "CC0 1.0"} or not re.fullmatch(r"https?://creativecommons\.org/publicdomain/zero/1\.0/(?:deed\.en)?", license_url) or metadata.get("Restrictions", {}).get("value"):
+            raise ValueError("Only explicitly CC0 files without declared restrictions are accepted.")
+        if not isinstance(media, str) or len(media) > 2048 or any(ord(c) < 33 for c in media):
+            raise ValueError("Invalid Commons media URL.")
+        parts = urlsplit(media)
+        if parts.scheme != "https" or parts.netloc != "upload.wikimedia.org" or parts.query or parts.fragment or not re.fullmatch(r"/wikipedia/commons/[0-9a-f]/[0-9a-f]{2}/[^/]+\.mp3", parts.path, re.IGNORECASE) or unquote(parts.path.rsplit("/", 1)[-1]).replace("_", " ") != title[5:]:
+            raise ValueError("Unexpected Commons original media URL.")
+        if info["mime"] != "audio/mpeg" or type(size) is not int or not 0 < size <= min(MAX_FILE, remaining) or not re.fullmatch(r"[0-9a-f]{40}", checksum):
+            raise ValueError("Invalid Commons MP3 size, MIME or checksum.")
+        target = directory / f"{index:03d}.mp3"
+        sha1, sha256 = hashlib.sha1(), hashlib.sha256()
+        if canceled():
+            raise InterruptedError("Acquisition canceled.")
+        with _open(media) as response, target.open("xb") as output:
+            def consume(chunk):
+                sha1.update(chunk)
+                sha256.update(chunk)
+                output.write(chunk)
+            received = _read(response, size, canceled, consume)
+        if received != size or sha1.hexdigest() != checksum:
+            raise ValueError("Commons media integrity check failed.")
+        remaining -= size
+        sources.append(target)
+        evidence.append(dict(file=target.name, page=urls[index - 1], media=media, license=license_url, sha1=checksum, sha256=sha256.hexdigest(), bytes=size))
+    return sources, evidence

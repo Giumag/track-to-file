@@ -42,6 +42,7 @@ jobs:
           node --check desktop/preload.cjs
           node --check static/local-preview.js
           node --check desktop/local_menu_smoke.cjs
+          node --check desktop/catalog_smoke.cjs
           bash -n START.command REPAIR.command
       - name: Original tests and new local security checks
         run: |
@@ -96,6 +97,7 @@ jobs:
           grep -Fx 'PASS: export batch drained on window close; temporary cleanup' "$RUNNER_TEMP/ttf-export-smoke.log"
           TTF_SMOKE_SCREENSHOT= timeout 90s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-local-menu 2>&1 | tee "$RUNNER_TEMP/ttf-local-menu.log"
           grep -Fx 'PASS: native local menu accepted export drained on close; retained outputs and original hashes verified' "$RUNNER_TEMP/ttf-local-menu.log"
+          TTF_SMOKE_SCREENSHOT= timeout 90s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-catalog
           # Two launches of the local preview on a disposable persistent profile.
           export TTF_SMOKE_PROFILE="$(mktemp -d "$RUNNER_TEMP/ttf-profile.XXXXXX")"
           export TTF_SMOKE_SCREENSHOT=

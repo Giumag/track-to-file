@@ -9,6 +9,7 @@ on:
       - 'desktop/build-audio-ffmpeg.sh'
       - 'desktop/unix-provider-preview.sh'
       - 'desktop/windows-preview.ps1'
+      - 'desktop/windows-wheel-notices.py'
       - 'desktop/windows-alpha-smoke.ps1'
       - 'desktop/windows-alpha.iss'
       - 'tests/spotdl_runtime_m2.py'

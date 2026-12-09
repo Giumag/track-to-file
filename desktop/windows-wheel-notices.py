@@ -1,4 +1,5 @@
 """Inventory actual installed wheel licenses; never infer a notice from metadata alone."""
+from email.parser import BytesParser
 import hashlib
 import json
 from pathlib import Path
@@ -14,9 +15,16 @@ def inventory(site, report):
                 for item in report["install"]}
     found = {}
     for directory in sorted(site.glob("*.dist-info")):
-        name, version = directory.name.removesuffix(".dist-info").rsplit("-", 1)
-        name = canonical(name)
-        if name in found or expected.get(name) != version:
+        # Wheel directory versions are normalized (e.g. 2026.12.06 ->
+        # 2026.12.6); compare the actual installed METADATA to pip's report.
+        metadata = BytesParser().parsebytes((directory / "METADATA").read_bytes())
+        names = metadata.get_all("Name", [])
+        versions = metadata.get_all("Version", [])
+        if len(names) != 1 or len(versions) != 1:
+            raise ValueError(f"Invalid installed metadata: {directory.name}")
+        name, version = canonical(names[0]), versions[0]
+        directory_name, _ = directory.name.removesuffix(".dist-info").rsplit("-", 1)
+        if canonical(directory_name) != name or name in found or expected.get(name) != version:
             raise ValueError(f"Unexpected installed distribution: {directory.name}")
         notices = []
         for file in sorted(directory.rglob("*")):

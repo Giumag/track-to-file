@@ -7,7 +7,7 @@
   <title>Spotify → MP3</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3.7') }}">
 </head>
-<body{% if preview_fixture %} data-preview-fixture="true"{% endif %}>
+<body{% if preview_fixture %} data-preview-fixture="true"{% elif preview_catalog %} data-preview-catalog="true"{% endif %}>
   <div class="ambient ambient-one"></div>
   <div class="ambient ambient-two"></div>
 
@@ -25,8 +25,8 @@
 
     <section class="hero">
       <div class="badge">WEB APP LOCALE</div>
-      <h1>{% if preview_fixture %}Anteprima musicale / Music preview{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
-      <p class="lead">{% if preview_fixture %}Prova il catalogo sintetico / Try the synthetic catalog.{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
+      <h1>{% if preview_fixture or preview_catalog %}Anteprima musicale / Music preview{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
+      <p class="lead">{% if preview_fixture %}Prova il catalogo sintetico / Try the synthetic catalog.{% elif preview_catalog %}Cerca nel catalogo aperto MusicBrainz. / Look up the open MusicBrainz catalog.{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
     </section>
 
     <section class="card composer">
@@ -40,20 +40,22 @@
         <input id="spotifyUrl" type="text" placeholder="Incolla qui il link Spotify…" autocomplete="off" spellcheck="false">
         <button id="pasteBtn" class="input-action" type="button">Incolla</button>
         <button id="clearUrlBtn" class="input-action compact hidden" type="button" aria-label="Cancella link">×</button>
-        <button id="startBtn" class="primary" type="button">{% if preview_fixture %}Anteprima{% else %}Scarica{% endif %}</button>
+        <button id="startBtn" class="primary" type="button">{% if preview_fixture or preview_catalog %}Anteprima{% else %}Scarica{% endif %}</button>
       </div>
 
       {% if preview_fixture %}
       <p>Demo offline: titoli sintetici, nessun accesso a Spotify o acquisizione audio. / Offline demo: synthetic titles, no Spotify access or audio acquisition.</p>
       <p>Link di prova / Sample links: <code>spotify:track:TTFTrack001</code>, <code>spotify:album:TTFAlbum001</code>, <code>spotify:playlist:TTFPlaylist001</code>, <code>spotify:artist:TTFArtist001</code>, <code>https://spotify.link/ttf-demo</code>.</p>
-      <p id="previewStatus" role="status" aria-live="polite"></p>
+      {% elif preview_catalog %}
+      <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Nessuna acquisizione audio, copertina o ricerca per somiglianza. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. No audio acquisition, artwork or fuzzy search.</p>
       {% endif %}
+      {% if preview_fixture or preview_catalog %}<p id="previewStatus" role="status" aria-live="polite"></p>{% endif %}
       <div id="previewCard" class="preview hidden">
         <img id="previewImage" alt="Copertina Spotify">
         <div class="preview-copy">
           <span id="previewType" class="type-chip">Spotify</span>
           <strong id="previewTitle">Contenuto Spotify</strong>
-          <small id="previewDetails">{% if not preview_fixture %}Sceglierai destinazione e struttura prima del download.{% endif %}</small>
+          <small id="previewDetails">{% if not preview_fixture and not preview_catalog %}Sceglierai destinazione e struttura prima del download.{% endif %}</small>
         </div>
         <span class="preview-ok">✓</span>
       </div>

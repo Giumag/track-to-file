@@ -51,10 +51,11 @@ def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
 
 # Desktop spike: only explicit export modes permit mutations.
 DESKTOP_SPIKE = os.environ.pop("TTF_DESKTOP_SPIKE", None)
-if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test", "local-export", "preview-fixture"} or SESSION_TOKEN is None):
+if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test", "local-export", "preview-fixture", "preview-catalog"} or SESSION_TOKEN is None):
     raise RuntimeError("Invalid desktop spike configuration.")
 
 DESKTOP_PREVIEW_FIXTURE = DESKTOP_SPIKE == "preview-fixture"
+DESKTOP_PREVIEW_CATALOG = DESKTOP_SPIKE == "preview-catalog"
 DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
 DESKTOP_FIXTURE_JOB = "deca0de00001"
 DESKTOP_LOCAL_EXPORT = DESKTOP_SPIKE == "local-export"
@@ -140,7 +141,7 @@ def reject_external_requests():
         or (request.method in {"GET", "POST"} and request.path == f"/api/export/{DESKTOP_FIXTURE_JOB}")
     ):
         return None
-    if DESKTOP_PREVIEW_FIXTURE and request.method == "POST" and request.path == "/api/preview":
+    if (DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG) and request.method == "POST" and request.path == "/api/preview":
         return None
     if DESKTOP_SPIKE and not (
         request.method in {"GET", "HEAD"}
@@ -571,10 +572,15 @@ def fetch_spotify_preview(spotify_url: str, *, refresh: bool = False) -> dict[st
             if cached and time.monotonic() - cached[0] < PREVIEW_TTL:
                 preview_cache.move_to_end(key)
                 return dict(cached[1])
-    if DESKTOP_PREVIEW_FIXTURE:
-        from desktop.preview_fixture import fixture_preview
+    if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
+        if DESKTOP_PREVIEW_CATALOG:
+            from musicbrainz_preview import catalog_preview
 
-        result = fixture_preview(key)
+            result = catalog_preview(key)
+        else:
+            from desktop.preview_fixture import fixture_preview
+
+            result = fixture_preview(key)
         with preview_cache_lock:
             preview_cache[key] = (time.monotonic(), dict(result))
             preview_cache.move_to_end(key)
@@ -2751,7 +2757,7 @@ end run
 
 @app.get("/")
 def index():
-    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE)
+    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG)
 
 
 @app.get("/api/system")
@@ -2839,14 +2845,22 @@ def api_preview():
     if not valid:
         return jsonify({"error": validation_error}), 400
     try:
-        if DESKTOP_PREVIEW_FIXTURE:
+        if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
             return jsonify(fetch_spotify_preview(spotify_url, refresh=payload.get("refresh") is True))
         return jsonify(fetch_spotify_preview(spotify_url))
     except SpotifyLinkError as exc:
+        if DESKTOP_PREVIEW_CATALOG:
+            return jsonify({"error": str(exc)}), 400
         if DESKTOP_PREVIEW_FIXTURE:
             return jsonify({"error": str(exc)}), 404
         return jsonify({"error": f"Anteprima Spotify non disponibile: {exc}"}), 502
     except Exception as exc:
+        if DESKTOP_PREVIEW_CATALOG:
+            from musicbrainz_preview import CatalogError
+
+            if isinstance(exc, CatalogError):
+                return jsonify({"error": str(exc)}), 422
+            return jsonify({"error": "Catalog unavailable."}), 502
         return jsonify({"error": f"Anteprima Spotify non disponibile: {exc}"}), 502
 
 

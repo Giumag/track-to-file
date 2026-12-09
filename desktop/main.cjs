@@ -29,7 +29,9 @@ const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile'
 const previewSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-preview');
 const previewFixture = previewSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-fixture'));
 if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && (packagedWindows || process.argv.includes('--local-export')));
+const previewCatalog = !app.isPackaged && !smoke && process.argv.includes('--preview-catalog');
+if (previewCatalog && previewFixture) throw Error('Incompatible preview modes');
+const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && !previewCatalog && (packagedWindows || process.argv.includes('--local-export')));
 const persistentProfile = localExport && (!smoke || profileSmoke);
 const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
@@ -83,7 +85,7 @@ function start() {
   // Only the disposable scratch directory is ever removed by the parent.
   if (!persistentProfile || smoke) scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
-    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : previewFixture ? 'preview-fixture' : '1',
+    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : previewFixture ? 'preview-fixture' : previewCatalog ? 'preview-catalog' : '1',
     TTF_LOCAL_EXPORT_TOKEN: localExport ? localToken : '' };
   delete env.TTF_LEGACY_ROOT;
   delete env.TTF_DATA_ROOT;

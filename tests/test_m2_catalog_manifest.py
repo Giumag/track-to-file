@@ -19,7 +19,7 @@ def preview(kind):
 
 
 def release():
-    return {"id": ID, "title": "Album", "media": [
+    return {"id": ID, "title": "Album", "date": "2024-06-03", "artist-credit": [{"name": "Various Artists"}], "media": [
         {"position": 1, "track-count": 1, "tracks": [{"position": 1, "id": TRACK, "title": "First", "recording": REC}]},
         {"position": 2, "track-count": 1, "tracks": [{"position": 1, "id": OTHER, "title": "Repeat", "recording": REC}]}]}
 
@@ -37,6 +37,7 @@ def main():
         assert [(r["disc_number"], r["track_number"], r["list_position"]) for r in rows] == [(1, 1, 1), (2, 1, 2)]
         assert rows[0]["recording_mbid"] == rows[1]["recording_mbid"] == ID
         assert rows[0]["track_mbid"] != rows[1]["track_mbid"]
+        assert all(r["album_artist"] == ["Various Artists"] and r["date"] == "2024-06-03" and r["disc_count"] == 2 and r["tracks_count"] == 1 for r in rows)
         assert rows[0]["artists"] == ["Artist"] and rows[0]["isrcs"] == ["USABC2300001"]
         assert all("url" not in r and "audio_url" not in r for r in rows)
     for invalid in ({**release(), "id": OTHER}, {**release(), "media": []},

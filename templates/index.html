@@ -73,7 +73,7 @@
           <div id="catalogMp3Quality" hidden>
             <label for="catalogBitrate">Qualità MP3 / MP3 quality</label>
             <select id="catalogBitrate">
-              <option value="auto">Auto · originale / original</option>
+              <option value="auto">Auto · senza ricodifica / no re-encoding</option>
               {% for rate in [128, 192, 256, 320] %}<option value="{{ rate }}k">{{ rate }} kbps</option>{% endfor %}
             </select>
             <small>La ricodifica non migliora la sorgente. / Re-encoding does not improve source quality.</small>

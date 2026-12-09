@@ -88,6 +88,42 @@ def main():
             result = sorted(folder.glob('*.flac'))
             assert [p.stem for p in result] == [Path(p).stem for p in plan]
             assert all(File(p).tags['title'][0] == 'Original fixture' for p in result)
+        # Catalog retagging uses the matched row, including repeated recordings.
+        edition = {'tracks': [{**r, 'artists': ['Artista'], 'album_artist': ['Various Artists'],
+                               'album_name': 'Edizione à', 'disc_number': i + 1, 'disc_count': 3,
+                               'track_number': 1, 'tracks_count': 1, 'date': '2024-06-03'}
+                              for i, r in enumerate(manifest['tracks'])]}
+        metadata = app.catalog_export_metadata(files, edition)
+        for fmt in app.AUDIO_FORMATS:
+            folder = output / ('edition-' + fmt)
+            folder.mkdir()
+            app.exports[job] = dict(status='running', format=fmt, folder=str(folder), total=len(files), completed=0, errors=[], current='')
+            app.run_export(job, files, folder, fmt, ffmpeg, metadata=metadata)
+            assert app.exports[job]['status'] == 'done', app.exports[job]
+            for i, target in enumerate(sorted(folder.iterdir()), 1):
+                tags = File(target).tags
+                title = edition['tracks'][i-1]['name']
+                if fmt in ('mp3', 'wav', 'aiff'):
+                    assert str(tags['TIT2']) == title and str(tags['TALB']) == 'Edizione à'
+                    assert str(tags['TPE1']) == 'Artista' and str(tags['TPE2']) == 'Various Artists'
+                    assert str(tags['TRCK']) == '1/1' and str(tags['TPOS']) == f'{i}/3'
+                    assert str(tags['TDRC']) == '2024-06-03' and str(tags['TSRC']) == edition['tracks'][i-1]['isrcs'][0]
+                elif fmt == 'm4a':
+                    assert tags['\xa9nam'] == [title] and tags['\xa9alb'] == ['Edizione à']
+                    assert tags['\xa9ART'] == ['Artista'] and tags['aART'] == ['Various Artists']
+                    assert tags['trkn'] == [(1, 1)] and tags['disk'] == [(i, 3)]
+                    assert tags['\xa9day'] == ['2024-06-03'] and tags['----:com.apple.iTunes:ISRC'][0].decode() == edition['tracks'][i-1]['isrcs'][0]
+                else:
+                    assert tags['title'] == [title] and tags['album'] == ['Edizione à']
+                    assert tags['artist'] == ['Artista'] and tags['albumartist'] == ['Various Artists']
+                    assert tags['tracknumber'] == ['1/1'] and tags['discnumber'] == [f'{i}/3']
+                    assert tags['date'] == ['2024-06-03'] and tags['isrc'] == edition['tracks'][i-1]['isrcs']
+                if fmt == 'mp3':
+                    def audio_hash(path):
+                        return subprocess.check_output([ffmpeg, '-v', 'error', '-i', str(path), '-map', '0:a:0', '-c:a', 'copy', '-f', 'hash', '-'])
+                    assert audio_hash(target) == audio_hash(list(files.values())[i-1])
+        assert [digest(p) for p in (one, two, bad)] == hashes
+        print('PASS: edition tags in all seven formats, ordered duplicates, MP3 Auto audio-stream hash and originals unchanged')
         canceled_folder = output / 'canceled'
         canceled_folder.mkdir()
         app.exports[job] = dict(status='running', format='flac', folder=str(canceled_folder), total=len(files), completed=0, errors=[], current='')
@@ -135,6 +171,7 @@ def route(root, one, two, manifest):
             time.sleep(.05)
         assert state['status'] == 'done' and state['completed'] == 3, state
         assert [p.stem for p in sorted(Path(state['folder']).glob('*.wav'))] == ['001 - First', '002 - Second', '003 - Repeat']
+        assert [str(File(p).tags['TIT2']) for p in sorted(Path(state['folder']).glob('*.wav'))] == ['First', 'Second', 'Repeat']
     print('PASS: parent-only catalog route, re-resolved manifest, blocked acquisition, real WAV batch (mocked network)')
 
 

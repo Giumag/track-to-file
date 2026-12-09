@@ -40,7 +40,7 @@ def find_ffmpeg() -> str | None:
     return None
 
 
-def preserve_tags(source: Path, target: Path, fmt: str) -> None:
+def preserve_tags(source: Path, target: Path, fmt: str, metadata=None) -> None:
     """Copy core ID3 metadata and artwork into native container tags."""
     from mutagen import File
     from mutagen.id3 import ID3, ID3NoHeaderError
@@ -49,7 +49,11 @@ def preserve_tags(source: Path, target: Path, fmt: str) -> None:
     try:
         tags = ID3(source)
     except ID3NoHeaderError:
-        return
+        if metadata is None:
+            return
+        tags = ID3()
+    if metadata is not None:
+        apply_text_tags(tags, metadata)
     audio = File(target)
     if audio is None:
         raise ValueError('Formato esportato non leggibile')
@@ -104,7 +108,7 @@ def preserve_tags(source: Path, target: Path, fmt: str) -> None:
     audio.save()
 
 
-def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str, bitrate='auto') -> None:
+def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str, bitrate='auto', metadata=None) -> None:
     """Encode a single file, verify it, then publish it without overwrite."""
     if fmt not in AUDIO_FORMATS or target.suffix.lower() != '.' + fmt:
         raise ValueError('Formato non supportato')
@@ -139,7 +143,8 @@ def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str, bitrate='aut
                 timeout=600, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             if result.returncode:
                 raise RuntimeError((result.stderr or 'FFmpeg non ha completato la conversione')[-500:])
-            preserve_tags(source, temp, fmt)
+        if fmt != 'mp3' or bitrate != 'auto' or metadata is not None:
+            preserve_tags(source, temp, fmt, metadata)
         audio = File(temp)
         if audio is None or not audio.info or audio.info.length <= 0 or abs(audio.info.length-original.info.length) > 0.75:
             raise ValueError('Durata esportata non coerente con l’originale')
@@ -163,6 +168,24 @@ def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str, bitrate='aut
         temp.unlink(missing_ok=True)
 
 
+def apply_text_tags(tags, song):
+    from mutagen.id3 import TIT2, TPE1, TPE2, TALB, TRCK, TPOS, TDRC, TCON, TSRC
+    def put(cls, value):
+        if value is not None and value != '' and value != []:
+            tags.setall(cls.__name__, [cls(encoding=3, text=value if isinstance(value, list) else [str(value)])])
+    def number(n, total):
+        return f'{n}/{total}' if n and total else str(n) if n else None
+    put(TIT2, song.get('name'))
+    put(TPE1, song.get('artists') or song.get('artist'))
+    put(TPE2, song.get('album_artist'))
+    put(TALB, song.get('album_name'))
+    put(TRCK, number(song.get('track_number'), song.get('tracks_count')))
+    put(TPOS, number(song.get('disc_number'), song.get('disc_count')))
+    put(TDRC, song.get('date') or song.get('year'))
+    put(TCON, song.get('genres'))
+    put(TSRC, song.get('isrc'))
+
+
 def refresh_mp3_tags(path: Path, song: dict) -> None:
     """Refresh text tags on a verified MP3, never invoke a downloader or move a duplicate."""
     from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, TRCK, TPOS, TDRC, TCON, TSRC, APIC
@@ -177,20 +200,7 @@ def refresh_mp3_tags(path: Path, song: dict) -> None:
         if audio.tags is None:
             audio.add_tags()
         tags = audio.tags
-        def put(cls, value):
-            if value is not None and value != '' and value != []:
-                tags.setall(cls.__name__, [cls(encoding=3, text=value if isinstance(value, list) else [str(value)])])
-        def number(n, total):
-            return f'{n}/{total}' if n and total else str(n) if n else None
-        put(TIT2, song.get('name'))
-        put(TPE1, song.get('artists') or song.get('artist'))
-        put(TPE2, song.get('album_artist'))
-        put(TALB, song.get('album_name'))
-        put(TRCK, number(song.get('track_number'), song.get('tracks_count')))
-        put(TPOS, number(song.get('disc_number'), song.get('disc_count')))
-        put(TDRC, song.get('date') or song.get('year'))
-        put(TCON, song.get('genres'))
-        put(TSRC, song.get('isrc'))
+        apply_text_tags(tags, song)
         # Preserve source identity, comments and all existing artwork unless a
         # Spotify CDN image is successfully retrieved and recognized.
         cover_url = str(song.get('cover_url') or '')

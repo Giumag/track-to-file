@@ -3091,7 +3091,7 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
             if row.get("state") == "ready" and row.get("file_path") in by_path}
 
 
-def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto"):
+def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto", metadata=None):
     canceled = False
     try:
         for relative, path in files.items():
@@ -3104,7 +3104,9 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto")
                 target = (folder / relative).with_suffix("." + fmt)
                 if not path_is_within(target, folder):
                     raise ValueError("Percorso di esportazione non valido")
-                if fmt == "mp3":
+                if metadata is not None:
+                    export_audio(path, target, fmt, ffmpeg, bitrate, metadata=metadata[relative])
+                elif fmt == "mp3":
                     export_audio(path, target, fmt, ffmpeg, bitrate)
                 else:
                     export_audio(path, target, fmt, ffmpeg)
@@ -3256,6 +3258,12 @@ def catalog_export_files(manifest, sources):
             for index, row in enumerate(rows, 1)}
 
 
+def catalog_export_metadata(files, manifest):
+    """Use only verified catalog rows, not renderer-supplied tags."""
+    return {name: {**row, "isrc": row["isrcs"][0] if len(row["isrcs"]) == 1 else None}
+            for name, row in zip(files, manifest["tracks"], strict=True)}
+
+
 def catalog_manifest_for_selection(payload):
     from musicbrainz_preview import catalog_manifest
 
@@ -3273,10 +3281,11 @@ def catalog_export_plan(payload):
 
     files, destination, fmt = local_export_plan(payload)
     try:
-        files = catalog_export_files(catalog_manifest_for_selection(payload), files.values())
+        manifest = catalog_manifest_for_selection(payload)
+        files = catalog_export_files(manifest, files.values())
     except (MutagenError, UnicodeError) as exc:
         raise ValueError("Unreadable audio or identity tags.") from exc
-    return files, destination, fmt
+    return files, destination, fmt, catalog_export_metadata(files, manifest)
 
 
 def run_catalog_online_export(payload, folder, fmt, ffmpeg):
@@ -3303,7 +3312,7 @@ def run_catalog_online_export(payload, folder, fmt, ffmpeg):
                            "catalog_url": payload["catalog_url"]}, output, indent=2)
             with exports_lock:
                 exports[LOCAL_EXPORT_JOB].update(total=len(files), current="")
-            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"))
+            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"), metadata=catalog_export_metadata(files, manifest))
     except Exception as exc:
         with exports_lock:
             state = exports[LOCAL_EXPORT_JOB]
@@ -3316,6 +3325,7 @@ def run_catalog_online_export(payload, folder, fmt, ffmpeg):
 def api_local_export():
     try:
         payload = request.get_json(silent=True)
+        metadata = None
         online = isinstance(payload, dict) and "commons_urls" in payload
         if online:
             from commons_audio import titles
@@ -3324,8 +3334,10 @@ def api_local_export():
             titles(payload["commons_urls"])
             destination = local_export_destination(payload.get("destination"))
             fmt = payload["format"]
+        elif DESKTOP_PREVIEW_CATALOG:
+            files, destination, fmt, metadata = catalog_export_plan(payload)
         else:
-            files, destination, fmt = catalog_export_plan(payload) if DESKTOP_PREVIEW_CATALOG else local_export_plan(payload)
+            files, destination, fmt = local_export_plan(payload)
         bitrate = validate_export_bitrate(fmt, payload.get("bitrate", "auto"))
     except (ValueError, TypeError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
@@ -3342,7 +3354,7 @@ def api_local_export():
             return jsonify({"error": str(exc)}), 400
         exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, errors=[], current="Acquiring Commons audio" if online else "")
         target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
-        threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate}, daemon=True).start()
+        threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata}, daemon=True).start()
     return jsonify({"ok": True})
 
 

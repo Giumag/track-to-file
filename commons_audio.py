@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 import time
-from urllib.parse import quote, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urlsplit
 from urllib.request import build_opener, Request, ProxyHandler
 
 from musicbrainz_preview import MBID, NoRedirect
@@ -70,11 +70,14 @@ def _file_info(page, title, remaining=MAX_TOTAL):
     if not isinstance(media, str) or len(media) > 2048 or any(ord(c) < 33 for c in media):
         raise ValueError("Invalid Commons media URL.")
     parts = urlsplit(media)
-    if parts.scheme != "https" or parts.netloc != "upload.wikimedia.org" or parts.query or parts.fragment or not re.fullmatch(r"/wikipedia/commons/[0-9a-f]/[0-9a-f]{2}/[^/]+\.mp3", parts.path, re.IGNORECASE) or unquote(parts.path.rsplit("/", 1)[-1]).replace("_", " ") != title[5:]:
+    if parts.query and sorted(parse_qsl(parts.query, keep_blank_values=True, strict_parsing=True)) != [
+        ("utm_campaign", "imageinfo"), ("utm_content", "original"), ("utm_source", "commons.wikimedia.org")]:
+        raise ValueError("Unexpected Commons media query.")
+    if parts.scheme != "https" or parts.netloc != "upload.wikimedia.org" or parts.fragment or not re.fullmatch(r"/wikipedia/commons/[0-9a-f]/[0-9a-f]{2}/[^/]+\.mp3", parts.path, re.IGNORECASE) or unquote(parts.path.rsplit("/", 1)[-1]).replace("_", " ") != title[5:]:
         raise ValueError("Unexpected Commons original media URL.")
     if info["mime"] != "audio/mpeg" or type(size) is not int or not 0 < size <= min(MAX_FILE, remaining) or not re.fullmatch(r"[0-9a-f]{40}", checksum):
         raise ValueError("Invalid Commons MP3 size, MIME or checksum.")
-    return size, checksum, media, license_url
+    return size, checksum, parts._replace(query="").geturl(), license_url
 
 
 def discover(manifest):

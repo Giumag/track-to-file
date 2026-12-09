@@ -90,6 +90,17 @@ jobs:
           grep -Fx 'PASS: export batch drained on window close; temporary cleanup' "$RUNNER_TEMP/ttf-export-smoke.log"
           TTF_SMOKE_SCREENSHOT= timeout 90s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-local-menu 2>&1 | tee "$RUNNER_TEMP/ttf-local-menu.log"
           grep -Fx 'PASS: native local menu accepted export drained on close; retained outputs and original hashes verified' "$RUNNER_TEMP/ttf-local-menu.log"
+          # Two launches of the local preview on a disposable persistent profile.
+          export TTF_SMOKE_PROFILE="$(mktemp -d "$RUNNER_TEMP/ttf-profile.XXXXXX")"
+          export TTF_SMOKE_SCREENSHOT=
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-persistent-profile 2>&1 | tee "$RUNNER_TEMP/ttf-persistent-profile.log"
+          test -d "$TTF_SMOKE_PROFILE/.runtime/jobs"
+          printf '%s\n' 'keep across restart' > "$TTF_SMOKE_PROFILE/.runtime/persistence-sentinel"
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-persistent-profile 2>&1 | tee -a "$RUNNER_TEMP/ttf-persistent-profile.log"
+          test "$(cat "$TTF_SMOKE_PROFILE/.runtime/persistence-sentinel")" = 'keep across restart'
+          test "$(grep -Fxc 'PASS: worker uses persistent test profile' "$RUNNER_TEMP/ttf-persistent-profile.log")" = 2
+          test "$(grep -Fxc 'PASS: real Electron window, worker EOF and temporary cleanup on window close' "$RUNNER_TEMP/ttf-persistent-profile.log")" = 2
+          echo 'PASS: persistent profile retained across two clean launches' | tee -a "$RUNNER_TEMP/ttf-persistent-profile.log"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         with:
           name: desktop-smoke-linux-x64
@@ -97,6 +108,7 @@ jobs:
             ${{ runner.temp }}/ttf-electron-smoke.png
             ${{ runner.temp }}/ttf-export-smoke.log
             ${{ runner.temp }}/ttf-local-menu.log
+            ${{ runner.temp }}/ttf-persistent-profile.log
           if-no-files-found: error
           retention-days: 7
   native-instance-lock:

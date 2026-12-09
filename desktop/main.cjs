@@ -16,8 +16,10 @@ let stopPromise, failed = false, smokeComplete = false, crashRequested = false;
 const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const exportSmoke = smoke && process.argv.includes('--smoke-export');
 const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
-if ([exportSmoke, crashSmoke, localMenuSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const localExport = localMenuSmoke || (!smoke && process.argv.includes('--local-export'));
+const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile');
+if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
+const localExport = localMenuSmoke || profileSmoke || (!smoke && process.argv.includes('--local-export'));
+const persistentProfile = localExport && (!smoke || profileSmoke);
 let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
 const localToken = randomBytes(32).toString('hex');
@@ -47,7 +49,7 @@ function stop() {
         worker.stdin.end();
       });
     }
-    if ((exportSmoke || localExport) && worker?.exitCode !== 0) throw Error('Export test failed; temporary state retained');
+    if ((exportSmoke || localExport) && worker?.exitCode !== 0) throw Error('Export worker failed; state retained');
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   })();
   return stopPromise;
@@ -66,11 +68,21 @@ async function fail(error) {
 }
 
 function start() {
-  scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
+  // Only the disposable scratch directory is ever removed by the parent.
+  if (!persistentProfile || smoke) scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
-    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : '1', TTF_DATA_ROOT: scratch,
+    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : '1',
     TTF_LOCAL_EXPORT_TOKEN: localExport ? localToken : '' };
   delete env.TTF_LEGACY_ROOT;
+  delete env.TTF_DATA_ROOT;
+  if (!persistentProfile) env.TTF_DATA_ROOT = scratch;
+  if (profileSmoke) {
+    const testProfile = process.env.TTF_SMOKE_PROFILE;
+    if (!testProfile || !path.isAbsolute(testProfile)) throw Error('Set TTF_SMOKE_PROFILE to an absolute disposable profile path.');
+    env.TTF_DATA_ROOT = testProfile;
+  }
+  delete env.TTF_SMOKE_PROFILE;
+  // Normal local export delegates per-user path selection and locking to Python.
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = process.env.TTF_PYTHON;
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
@@ -247,6 +259,13 @@ app.whenReady().then(async () => {
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');
+    if (profileSmoke) {
+      const system = await win.webContents.executeJavaScript("fetch('/api/system').then(r => r.json())");
+      const expected = path.join(fs.realpathSync(process.env.TTF_SMOKE_PROFILE), 'downloads');
+      if (path.normalize(system.downloads) !== expected || !fs.statSync(expected).isDirectory())
+        throw Error('Persistent profile not used by worker');
+      console.log('PASS: worker uses persistent test profile');
+    }
     if (localMenuSmoke) {
       const blocked = await win.webContents.executeJavaScript("fetch('/api/local-export', {headers:{'X-Track-To-File-Local-Export':'fake'}}).then(r => r.status)");
       if (blocked !== 403) throw Error('Renderer reached parent-only export API');

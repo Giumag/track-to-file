@@ -2795,6 +2795,11 @@ def api_preview():
     valid, validation_error = validate_spotify_input(spotify_url)
     if not valid:
         return jsonify({"error": validation_error}), 400
+    # Desktop builds remain local-only until a source adapter has documented
+    # service authorization and content-rights enforcement. A music URL or
+    # session token alone is not evidence of permission to acquire audio.
+    if SESSION_TOKEN is not None:
+        return jsonify({"error": "Sorgenti remote disabilitate: autorizzazione del provider non verificata."}), 403
     try:
         return jsonify(fetch_spotify_preview(spotify_url))
     except Exception as exc:
@@ -2812,6 +2817,11 @@ def api_start():
     valid, validation_error = validate_spotify_input(spotify_url)
     if not valid:
         return jsonify({"error": validation_error}), 400
+    # Desktop builds remain local-only until a source adapter has documented
+    # service authorization and content-rights enforcement. A music URL or
+    # session token alone is not evidence of permission to acquire audio.
+    if SESSION_TOKEN is not None:
+        return jsonify({"error": "Sorgenti remote disabilitate: autorizzazione del provider non verificata."}), 403
 
     layout = str(payload.get("layout") or "content")
     if layout not in OUTPUT_LAYOUTS:

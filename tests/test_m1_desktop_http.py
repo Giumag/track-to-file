@@ -51,6 +51,11 @@ def main():
         assert status("/api/system", {**auth, "Origin": f"http://{host}", "Sec-Fetch-Site": "same-origin"}) == 200
         assert status("/api/start", {"Content-Type": "application/json"}, "POST", "[]") == 403
         assert status("/api/start", {**auth, "Content-Type": "application/json"}, "POST", "[]") == 400
+        for route in ("/api/preview", "/api/start"):
+            for url in ("https://open.spotify.com/track/FIXTURE123", "https://spotify.link/fixture"):
+                body = '{"url":"' + url + '"}'
+                assert status(route, {**auth, "Content-Type": "application/json"}, "POST", body) == 403
+        assert status("/api/library", auth) == 200
         print("PASS: real desktop-mode HTTP authentication, ephemeral port and existing origin guards")
     finally:
         proc.terminate()

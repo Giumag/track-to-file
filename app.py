@@ -3334,7 +3334,9 @@ def api_local_export():
             titles(payload["commons_urls"])
             destination = local_export_destination(payload.get("destination"))
             fmt = payload["format"]
-        elif DESKTOP_PREVIEW_CATALOG:
+        elif isinstance(payload, dict) and ('url' in payload or 'catalog_url' in payload):
+            if not DESKTOP_PREVIEW_CATALOG:
+                raise ValueError('Catalog export is not enabled.')
             files, destination, fmt, metadata = catalog_export_plan(payload)
         else:
             files, destination, fmt = local_export_plan(payload)

@@ -470,6 +470,19 @@ async function exportCatalog(online = false) {
   } finally { buttons.forEach(button => button.disabled = false); }
 }
 if (previewCatalog) {
+  const format = $('localConvertFormat'), quality = $('localConvertBitrate'), button = $('localConvertBtn');
+  format.addEventListener('change', () => { $('localConvertQuality').hidden = format.value !== 'mp3'; });
+  button.addEventListener('click', async () => {
+    if (!window.trackToFileLocal || button.disabled) return;
+    button.disabled = format.disabled = quality.disabled = true;
+    $('localConvertStatus').textContent = 'Seleziona i file e conferma / Select files and confirm';
+    try {
+      const result = await window.trackToFileLocal.convert(format.value, format.value === 'mp3' ? quality.value : 'auto');
+      $('localConvertStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
+    } catch (error) {
+      $('localConvertStatus').textContent = 'Errore / Error: ' + error.message;
+    } finally { button.disabled = format.disabled = quality.disabled = false; }
+  });
   $('catalogExportFormat').addEventListener('change', () => { $('catalogMp3Quality').hidden = $('catalogExportFormat').value !== 'mp3'; });
   $('catalogExportBtn').addEventListener('click', () => exportCatalog());
   $('commonsExportBtn').addEventListener('click', () => exportCatalog(true));
@@ -864,6 +877,7 @@ async function loadSystemStatus() {
     const res = await fetch('/api/system');
     const data = await res.json();
     if (!res.ok) throw new Error();
+    if (previewCatalog) { systemStatus.textContent = 'Locale / Local'; return; }
     defaultDestination = data.downloads || '';
     if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
     restoreDownloadPreferences();
@@ -1212,7 +1226,9 @@ async function restoreActiveJob() {
 }
 
 loadSystemStatus();
-loadLibrary();
-renderLayoutPreview();
-restoreActiveJob();
+if (!previewCatalog) {
+  loadLibrary();
+  renderLayoutPreview();
+  restoreActiveJob();
+}
 urlInput.focus();

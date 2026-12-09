@@ -9,7 +9,7 @@ const { localText } = require('../static/local-preview-i18n.js');
 let language = 'en';
 const t = (key, values) => localText(language, key, values);
 
-// Development-only desktop spike. No online provider runtime.
+// Desktop shell; only the approved catalog and explicit audio sources are enabled.
 const root = path.resolve(__dirname, '..');
 const launchStarted = Date.now();
 const packagedWindows = app.isPackaged && process.platform === 'win32';
@@ -31,11 +31,11 @@ const catalogSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-
 let catalogSmokeRoot;
 const previewFixture = previewSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-fixture'));
 if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke, catalogSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const previewCatalog = catalogSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-catalog'));
+const previewCatalog = catalogSmoke || profileSmoke || (!smoke && !previewFixture && !process.argv.includes('--local-export'));
 if (previewCatalog && previewFixture) throw Error('Incompatible preview modes');
-const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && !previewCatalog && (packagedWindows || process.argv.includes('--local-export')));
+const localExport = localMenuSmoke || (!smoke && !previewFixture && !previewCatalog && process.argv.includes('--local-export'));
 const localExportEnabled = localExport || previewCatalog;
-const persistentProfile = localExport && (!smoke || profileSmoke);
+const persistentProfile = localExportEnabled && (!smoke || profileSmoke);
 const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
@@ -99,7 +99,7 @@ function start() {
     env.TTF_DATA_ROOT = testProfile;
   }
   delete env.TTF_SMOKE_PROFILE;
-  // Normal local export delegates per-user path selection and locking to Python.
+  // Normal desktop launches delegate per-user path selection and locking to Python.
   // Developer selects an absolute interpreter path; never from renderer input.
   const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe') : process.env.TTF_PYTHON;
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
@@ -173,14 +173,14 @@ function installLocalMenu(origin) {
       return 'error';
     } finally {
       localBusy = false;
-      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — ' + t('offline prototype')); }
+      if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle(previewCatalog ? 'Track to File' : 'Track to File — ' + t('offline prototype')); }
     }
   };
   const formats = ['mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: t('File'), submenu: [
-      ...(!previewCatalog ? [{ label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) }] : []),
+      { label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
       { label: t('Cancel export after current file'), click: async () => {
         try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
       } },
@@ -255,7 +255,7 @@ app.whenReady().then(async () => {
     } finally { pickerOpen = false; }
   });
   win = new BrowserWindow({ width: 1120, height: 800, minWidth: 720, minHeight: 520,
-    title: 'Track to File — ' + t('offline prototype'), show: false,
+    title: previewCatalog ? 'Track to File' : 'Track to File — ' + t('offline prototype'), show: false,
     webPreferences: { session: isolated, sandbox: true, contextIsolation: true,
       preload: path.join(__dirname, 'preload.cjs'),
       nodeIntegration: false, webviewTag: false, devTools: false } });
@@ -289,7 +289,7 @@ app.whenReady().then(async () => {
       throw Error('Untrusted catalog export request');
     return localActions.convert(format, {url, catalog_url, ...(commons_urls !== null ? {commons_urls} : {})}, bitrate);
   });
-  if (localScreen) ipcMain.handle('ttf:convert-local', (event, ...args) => {
+  if (localScreen || previewCatalog) ipcMain.handle('ttf:convert-local', (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
         event.senderFrame.url !== screenUrl || args.length !== 2 || !validQuality(...args))
       throw Error('Untrusted local export request');
@@ -366,7 +366,11 @@ app.whenReady().then(async () => {
       const expected = path.join(fs.realpathSync(process.env.TTF_SMOKE_PROFILE), 'downloads');
       if (path.normalize(system.downloads) !== expected || !fs.statSync(expected).isDirectory())
         throw Error('Persistent profile not used by worker');
+      if (!await win.webContents.executeJavaScript("!!document.querySelector('#localConvertBtn') && !!document.querySelector('#spotifyUrl')")) throw Error('Unified profile screen missing');
       console.log('PASS: worker uses persistent test profile');
+      smokeComplete = true;
+      win.close();
+      return;
     }
     if (crashSmoke) {
       crashRequested = true;

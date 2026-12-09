@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0a0d0b">
-  <title>Spotify → MP3</title>
+  <title>{% if preview_catalog %}Track to File{% else %}Spotify → MP3{% endif %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3.7') }}">
 </head>
 <body{% if preview_fixture %} data-preview-fixture="true"{% elif preview_catalog %} data-preview-catalog="true"{% endif %}>
@@ -13,26 +13,26 @@
 
   <main class="shell">
     <header class="topbar">
-      <a class="brand" href="#" aria-label="Spotify to MP3">
+      <a class="brand" href="#" aria-label="{% if preview_catalog %}Track to File{% else %}Spotify to MP3{% endif %}">
         <span class="brand-mark">♫</span>
-        <span>Spotify → MP3</span>
+        <span>{% if preview_catalog %}Track to File{% else %}Spotify → MP3{% endif %}</span>
       </a>
       <div class="top-actions">
-        <button id="openDownloadsTop" class="icon-button" title="Apri downloads">⌂</button>
+        <button id="openDownloadsTop" class="icon-button{% if preview_catalog %} hidden{% endif %}" title="Apri downloads">⌂</button>
         <span id="systemStatus" class="system-pill"><i></i> Locale</span>
       </div>
     </header>
 
     <section class="hero">
-      <div class="badge">WEB APP LOCALE</div>
-      <h1>{% if preview_fixture or preview_catalog %}Anteprima musicale / Music preview{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
+      <div class="badge">{% if preview_catalog %}DESKTOP · LOCAL{% else %}WEB APP LOCALE{% endif %}</div>
+      <h1>{% if preview_catalog %}Esporta la tua musica / Export your music{% elif preview_fixture %}Anteprima musicale / Music preview{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
       <p class="lead">{% if preview_fixture %}Prova il catalogo sintetico / Try the synthetic catalog.{% elif preview_catalog %}Cerca nel catalogo aperto MusicBrainz. / Look up the open MusicBrainz catalog.{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
     </section>
 
     <section class="card composer">
       <div class="composer-label">
         <label for="spotifyUrl">Link Spotify</label>
-        <span>Brano · Album · Playlist · Artista</span>
+        <span>{% if preview_catalog %}Brano · Album · Artista / Track · Album · Artist{% else %}Brano · Album · Playlist · Artista{% endif %}</span>
       </div>
 
       <div class="input-shell">
@@ -95,7 +95,7 @@
       </section>
       {% endif %}
 
-      <details class="advanced">
+      <details class="advanced{% if preview_catalog %} hidden{% endif %}">
         <summary>Opzioni avanzate</summary>
         <div class="advanced-grid">
           <label class="field">
@@ -132,6 +132,27 @@
 
       <div id="errorBox" class="error hidden"></div>
     </section>
+
+    {% if preview_catalog %}
+    <section class="card composer" aria-labelledby="localConvertHeading">
+      <h2 id="localConvertHeading">Converti file locali / Convert local files</h2>
+      <p>MP3 autorizzati, senza necessità di un link musicale o di connessione. / Authorized MP3s, no music link or internet required.</p>
+      <label for="localConvertFormat">Formato / Format</label>
+      <select id="localConvertFormat">
+        {% for format in ['flac', 'mp3', 'wav', 'm4a', 'opus', 'ogg', 'aiff'] %}<option value="{{ format }}">{{ format|upper }}</option>{% endfor %}
+      </select>
+      <div id="localConvertQuality" hidden>
+        <label for="localConvertBitrate">Qualità MP3 / MP3 quality</label>
+        <select id="localConvertBitrate">
+          <option value="auto">Auto · originale / original</option>
+          {% for rate in [128, 192, 256, 320] %}<option value="{{ rate }}k">{{ rate }} kbps</option>{% endfor %}
+        </select>
+      </div>
+      <button id="localConvertBtn" class="primary" type="button">Scegli file / Choose files</button>
+      <p id="localConvertStatus" role="status" aria-live="polite"></p>
+      <small>La conversione non recupera la qualità persa. / Conversion does not restore lost quality.</small>
+    </section>
+    {% endif %}
 
     <section id="jobPanel" class="card job-panel hidden">
       <div class="status-head">
@@ -249,7 +270,7 @@
       </details>
     </section>
 
-    <section class="library-section">
+    <section class="library-section{% if preview_catalog %} hidden{% endif %}">
       <div class="section-title library-title">
         <div>
           <div class="eyebrow">LIBRERIA LOCALE</div>
@@ -263,7 +284,7 @@
     </section>
 
     <footer>
-      <span id="footerText">Tutto gira in locale, su <code>127.0.0.1</code>. Dentro <code>downloads</code> restano soltanto cartelle musicali e MP3.</span>
+      <span id="footerText">{% if preview_catalog %}Elaborazione locale; richieste di catalogo e sorgenti solo su azione esplicita. / Local processing; catalog and source requests only on explicit action.{% else %}Tutto gira in locale, su <code>127.0.0.1</code>. Dentro <code>downloads</code> restano soltanto cartelle musicali e MP3.{% endif %}</span>
     </footer>
   </main>
 

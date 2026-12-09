@@ -28,7 +28,7 @@ $py = Join-Path $resources 'python'
 Expand-Archive -LiteralPath $python -DestinationPath $py
 # _pth isolates imports from the registry, user site and PYTHONPATH.
 Set-Content -LiteralPath (Join-Path $py 'python313._pth') -Encoding ascii -Value @('python313.zip', '.', 'site-packages', '../app')
-& $hostPython -m pip --disable-pip-version-check install --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $source 'desktop/windows-preview-requirements.txt')
+& $hostPython -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $source 'desktop/windows-preview-requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
 $ff = Join-Path $resources 'ffmpeg'
 Expand-Archive -LiteralPath $ffmpeg -DestinationPath (Join-Path $downloads.FullName 'ffmpeg')
@@ -73,5 +73,12 @@ foreach ($mode in @('window', 'local-menu')) {
 }
 if (-not (Test-Path -LiteralPath (Join-Path $build.FullName 'window.png'))) { throw 'Missing screenshot' }
 $size = (Get-ChildItem -LiteralPath $package -Recurse -File | Measure-Object -Property Length -Sum).Sum
+$componentTotal = 0
+foreach ($name in @('app', 'python', 'ffmpeg')) {
+    $bytes = (Get-ChildItem -LiteralPath (Join-Path $resources $name) -Recurse -File | Measure-Object -Property Length -Sum).Sum
+    $componentTotal += $bytes
+    Write-Host "PREVIEW_COMPONENT_BYTES $name $bytes"
+}
+Write-Host "PREVIEW_COMPONENT_BYTES electron_and_other $($size - $componentTotal)"
 Write-Host "PREVIEW_PACKAGE_BYTES $size"
 Write-Host 'PASS: assembled Windows preview (no distribution)'

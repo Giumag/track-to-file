@@ -273,7 +273,7 @@ jobs:
             ${{ runner.temp }}/ttf-provider-audio.log
             ${{ runner.temp }}/ttf-provider-audio/evidence/
             ${{ runner.temp }}/ttf provider preview/wheel-notices.json
-            ${{ runner.temp }}/ttf provider preview/Track-to-File-alpha-corresponding-sources.zip
+            ${{ runner.temp }}/ttf provider preview/Track-to-File-provider-source-evidence.zip
             ${{ runner.temp }}/ttf provider preview/provider-webm-contract.log
             ${{ runner.temp }}/ttf provider preview/installed-provider-webm-contract.log
             ${{ runner.temp }}/ttf-provider-preview.log

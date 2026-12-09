@@ -57,10 +57,11 @@ if ($AudioCandidateRoot) {
     $records = @(Get-Content -LiteralPath (Join-Path $evidence 'binary-sha256.txt'))
     if ($records.Count -ne 2) { throw 'Expected FFmpeg and ffprobe checksums' }
     foreach ($program in @('ffmpeg.exe', 'ffprobe.exe')) {
-        $pattern = '^([0-9a-fA-F]{64})\s+' + [regex]::Escape($program) + '$'
-        $record = @($records | Where-Object { $_ -match $pattern })
-        if ($record.Count -ne 1 -or $record[0] -notmatch $pattern) { throw "Invalid checksum record: $program" }
-        $expected = $Matches[1]
+        # GNU sha256sum uses a space for text mode and '*' for binary mode.
+        $pattern = '^([0-9a-fA-F]{64}) [ *]' + [regex]::Escape($program) + '$'
+        $record = @($records | Where-Object { $_ -cmatch $pattern })
+        if ($record.Count -ne 1) { throw "Invalid checksum record: $program" }
+        $expected = [regex]::Match($record[0], $pattern).Groups[1].Value
         $candidate = Join-Path $AudioCandidateRoot $program
         $actual = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
         if ($actual -ne $expected) { throw "Source-built checksum mismatch: $program" }
@@ -81,8 +82,14 @@ if ($AudioCandidateRoot) {
     foreach ($name in @('config.log','config.h','toolchain.txt','binary-sha256.txt','ffmpeg-license.txt','licenses','COPYING.LGPLv2.1','COPYING.LGPLv3','LICENSE.md')) {
         Copy-Item -LiteralPath (Join-Path $evidence $name) -Destination (Join-Path $sourceKit.FullName 'audio') -Recurse
     }
-    $mutagen = Fetch-Verified 'https://files.pythonhosted.org/packages/81/e6/64bc71b74eef4b68e61eb921dcf72dabd9e4ec4af1e11891bbd312ccbb77/mutagen-1.47.0.tar.gz' 'mutagen-1.47.0.tar.gz' '719fadef0a978c31b4cf3c956261b3c58b6948b32023078a2117b1de09f0fc99'
-    Copy-Item -LiteralPath $mutagen -Destination $sourceKit.FullName
+    if ($ProviderCandidateRoot) {
+        # The provider lock differs from the offline lock, including Mutagen.
+        # This archive is evidence only, not a corresponding-source package.
+        Set-Content -LiteralPath (Join-Path $sourceKit.FullName 'INCOMPLETE-PROVIDER-SOURCES.txt') -Encoding ascii -Value 'Internal evidence only. Exact corresponding sources and redistribution review for provider dependencies are outstanding. Do not distribute this installer.'
+    } else {
+        $mutagen = Fetch-Verified 'https://files.pythonhosted.org/packages/81/e6/64bc71b74eef4b68e61eb921dcf72dabd9e4ec4af1e11891bbd312ccbb77/mutagen-1.47.0.tar.gz' 'mutagen-1.47.0.tar.gz' '719fadef0a978c31b4cf3c956261b3c58b6948b32023078a2117b1de09f0fc99'
+        Copy-Item -LiteralPath $mutagen -Destination $sourceKit.FullName
+    }
     Copy-Item -LiteralPath $signature -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $build.FullName 'wheel-report.json') -Destination $sourceKit.FullName
@@ -92,7 +99,8 @@ if ($AudioCandidateRoot) {
     $commit = & git -C $source rev-parse HEAD
     if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve source commit' }
     Set-Content -LiteralPath (Join-Path $sourceKit.FullName 'app-commit.txt') -Encoding ascii -Value $commit
-    $sourceArchive = Join-Path $build.FullName 'Track-to-File-alpha-corresponding-sources.zip'
+    $archiveName = if ($ProviderCandidateRoot) { 'Track-to-File-provider-source-evidence.zip' } else { 'Track-to-File-alpha-corresponding-sources.zip' }
+    $sourceArchive = Join-Path $build.FullName $archiveName
     Compress-Archive -Path (Join-Path $sourceKit.FullName '*') -DestinationPath $sourceArchive
     Write-Host "SOURCE_KIT_SHA256 $((Get-FileHash -LiteralPath $sourceArchive -Algorithm SHA256).Hash)"
     foreach ($notice in @('LICENSE','LICENSES.chromium.html','resources/python/LICENSE.txt')) {

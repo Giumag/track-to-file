@@ -8,6 +8,12 @@ const path = require('node:path');
 
 // Development-only desktop spike. No online provider runtime.
 const root = path.resolve(__dirname, '..');
+const launchStarted = Date.now();
+const packagedWindows = app.isPackaged && process.platform === 'win32';
+if (packagedWindows) {
+  const system = process.env.SystemRoot || 'C:\\Windows';
+  process.env.PATH = [path.join(process.resourcesPath, 'ffmpeg'), path.join(system, 'System32'), system].join(path.delimiter);
+}
 const smoke = process.argv.includes('--smoke');
 // The virtual Linux CI display has no dedicated GPU. Normal launches are unchanged.
 if (smoke && process.platform === 'linux') app.disableHardwareAcceleration();
@@ -18,7 +24,7 @@ const exportSmoke = smoke && process.argv.includes('--smoke-export');
 const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
 const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile');
 if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const localExport = localMenuSmoke || profileSmoke || (!smoke && process.argv.includes('--local-export'));
+const localExport = localMenuSmoke || profileSmoke || (!smoke && (packagedWindows || process.argv.includes('--local-export')));
 const persistentProfile = localExport && (!smoke || profileSmoke);
 let localSmokeFixture, localDialogs = dialog;
 const token = randomBytes(32).toString('hex');
@@ -84,7 +90,7 @@ function start() {
   delete env.TTF_SMOKE_PROFILE;
   // Normal local export delegates per-user path selection and locking to Python.
   // Developer selects an absolute interpreter path; never from renderer input.
-  const python = process.env.TTF_PYTHON;
+  const python = packagedWindows ? path.join(process.resourcesPath, 'python', 'python.exe') : process.env.TTF_PYTHON;
   if (!python || !path.isAbsolute(python)) throw Error('Set TTF_PYTHON to an absolute Python interpreter path.');
   worker = spawn(python, ['-u', path.join(root, 'app.py')], {
     cwd: root, env, stdio: ['pipe', 'pipe', exportSmoke ? 'inherit' : 'ignore'], windowsHide: true,
@@ -241,6 +247,11 @@ app.whenReady().then(async () => {
   await win.loadURL(origin + '/');
   await firstPaint;
   win.show();
+  if (packagedWindows && smoke) {
+    console.log('PREVIEW_METRICS ' + JSON.stringify({ startupMs: Date.now() - launchStarted,
+      electronMainRssBytes: process.memoryUsage().rss,
+      electronWorkingSetKiB: app.getAppMetrics().reduce((sum, item) => sum + item.memory.workingSetSize, 0) }));
+  }
   if (localMenuSmoke) {
     localSmokeFixture = require('./local_menu_smoke.cjs')();
     localDialogs = localSmokeFixture.dialogs;

@@ -18,9 +18,18 @@
       <h2 id="conversion-title">Local conversion</h2>
       <label for="format">Output format</label>
       <select id="format">
-        <option value="wav">WAV</option><option value="flac">FLAC</option><option value="m4a">M4A (AAC)</option>
+        <option value="mp3">MP3</option><option value="wav" selected>WAV</option><option value="flac">FLAC</option><option value="m4a">M4A (AAC)</option>
         <option value="opus">Opus</option><option value="ogg">OGG (Vorbis)</option><option value="aiff">AIFF</option>
       </select>
+      <div id="mp3Quality" hidden>
+        <label for="mp3Bitrate">MP3 quality</label>
+        <select id="mp3Bitrate">
+          <option value="auto" id="mp3Auto">Auto · original</option>
+          <option value="128k">128 kbps</option><option value="192k">192 kbps</option>
+          <option value="256k">256 kbps</option><option value="320k">320 kbps</option>
+        </select>
+        <p class="hint">MP3 re-encoding does not improve the source quality.</p>
+      </div>
       <p class="hint">Lossless output does not restore audio quality lost in the MP3 source.</p>
       <button id="convert" disabled>Choose MP3 files…</button>
       <p id="status" role="status" aria-live="polite">Ready.</p>

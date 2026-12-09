@@ -99,7 +99,16 @@ def live_transport():
     page = 'https://commons.wikimedia.org/wiki/File:En-us-en_passant.mp3'
     with tempfile.TemporaryDirectory() as temp:
         try:
-            paths, evidence = commons.acquire([page], Path(temp), lambda: False)
+            original_info = commons._file_info
+            def inspect_info(record, title, remaining=commons.MAX_TOTAL):
+                try:
+                    return original_info(record, title, remaining)
+                except ValueError:
+                    # Public fixture only; log observed API evidence without relaxing the gate.
+                    print('Live probe original URL:', repr(record.get('imageinfo', [{}])[0].get('url'))[:512])
+                    raise
+            with patch.object(commons, '_file_info', side_effect=inspect_info):
+                paths, evidence = commons.acquire([page], Path(temp), lambda: False)
         except (URLError, TimeoutError) as exc:
             print(f'::warning::BLOCKED live Commons transport: {exc}')
             return

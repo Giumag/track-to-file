@@ -461,7 +461,8 @@ async function exportCatalog(online = false) {
   $('catalogExportStatus').textContent = online ? 'Conferma sorgenti e destinazione / Confirm sources and destination' : 'Seleziona i file e conferma / Select files and confirm';
   try {
     const format = $('catalogExportFormat').value;
-    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url));
+    const quality = format === 'mp3' ? $('catalogBitrate').value : 'auto';
+    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources, quality) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url, quality));
     if (currentPreview === preview && currentPreviewUrl === url)
       $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
   } catch (error) {
@@ -469,6 +470,7 @@ async function exportCatalog(online = false) {
   } finally { buttons.forEach(button => button.disabled = false); }
 }
 if (previewCatalog) {
+  $('catalogExportFormat').addEventListener('change', () => { $('catalogMp3Quality').hidden = $('catalogExportFormat').value !== 'mp3'; });
   $('catalogExportBtn').addEventListener('click', () => exportCatalog());
   $('commonsExportBtn').addEventListener('click', () => exportCatalog(true));
 }

@@ -68,8 +68,16 @@
         <div id="catalogExport" class="hidden">
           <label for="catalogExportFormat">Formato / Format</label>
           <select id="catalogExportFormat">
-            {% for format in ['flac', 'wav', 'm4a', 'opus', 'ogg', 'aiff'] %}<option value="{{ format }}">{{ format|upper }}</option>{% endfor %}
+            {% for format in ['flac', 'mp3', 'wav', 'm4a', 'opus', 'ogg', 'aiff'] %}<option value="{{ format }}">{{ format|upper }}</option>{% endfor %}
           </select>
+          <div id="catalogMp3Quality" hidden>
+            <label for="catalogBitrate">Qualità MP3 / MP3 quality</label>
+            <select id="catalogBitrate">
+              <option value="auto">Auto · originale / original</option>
+              {% for rate in [128, 192, 256, 320] %}<option value="{{ rate }}k">{{ rate }} kbps</option>{% endfor %}
+            </select>
+            <small>La ricodifica non migliora la sorgente. / Re-encoding does not improve source quality.</small>
+          </div>
           <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
           <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
           <details>

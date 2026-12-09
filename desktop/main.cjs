@@ -143,7 +143,7 @@ function installLocalMenu(origin) {
     if (!response.ok) throw Error(data.error || 'Export request failed');
     return data;
   };
-  const convert = async (format, catalog = null) => {
+  const convert = async (format, catalog = null, bitrate = 'auto') => {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
@@ -154,9 +154,9 @@ function installLocalMenu(origin) {
       if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
         message: online ? t('Acquire {count} CC0 MP3 file(s) from Commons and convert to {format}?', {count: online.length, format: format.toUpperCase()}) : t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
-        detail: (catalog ? catalog.catalog_url + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
+        detail: (format === 'mp3' ? t(bitrate === 'auto' ? 'MP3 Auto: preserve the original bytes.' : 'MP3 re-encoding does not improve the source quality.') + (bitrate === 'auto' ? '' : ' ' + bitrate) + '\n' : '') + (catalog ? catalog.catalog_url + '\n' : '') + (online ? online.join('\n') + '\n' + t('Confirm that you checked the file pages and have the necessary rights.') + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
-      await request('', { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, ...(catalog || {}) });
+      await request('', { ...(online ? {} : {files: files.filePaths}), destination: destination.filePaths[0], format, bitrate, ...(catalog || {}) });
       let state;
       do {
         state = await request();
@@ -176,7 +176,7 @@ function installLocalMenu(origin) {
       if (!win.isDestroyed()) { win.setProgressBar(-1); win.setTitle('Track to File — ' + t('offline prototype')); }
     }
   };
-  const formats = ['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
+  const formats = ['mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'];
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: t('File'), submenu: [
@@ -275,24 +275,25 @@ app.whenReady().then(async () => {
   const catalogSmokeFixture = catalogSmoke ? require('./catalog_smoke.cjs')(catalogSmokeRoot) : null;
   if (catalogSmokeFixture) localDialogs = catalogSmokeFixture.dialogs;
   const localActions = localExportEnabled ? installLocalMenu(origin) : null;
+  const validQuality = (format, bitrate) => ['mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) &&
+    ['auto', '128k', '192k', '256k', '320k'].includes(bitrate) && (format === 'mp3' || bitrate === 'auto');
   if (previewCatalog) ipcMain.handle('ttf:convert-catalog', (event, ...args) => {
-    const [format, url, catalog_url, commons_urls] = args;
+    const [format, url, catalog_url, commons_urls, bitrate] = args;
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame.url !== screenUrl || ![3, 4].includes(args.length) ||
-        (args.length === 4 && (!Array.isArray(commons_urls) || commons_urls.length < 1 || commons_urls.length > 20 ||
+        event.senderFrame.url !== screenUrl || args.length !== 5 ||
+        (commons_urls !== null && (!Array.isArray(commons_urls) || commons_urls.length < 1 || commons_urls.length > 20 ||
           commons_urls.some(value => typeof value !== 'string' || value.length > 2048 || !value.startsWith('https://commons.wikimedia.org/wiki/File:')))) ||
-        !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) ||
+        !validQuality(format, bitrate) ||
         typeof url !== 'string' || url.length > 2048 || typeof catalog_url !== 'string' ||
         !/^https:\/\/musicbrainz\.org\/(recording|release)\/[0-9a-f-]{36}$/.test(catalog_url))
       throw Error('Untrusted catalog export request');
-    return localActions.convert(format, {url, catalog_url, ...(args.length === 4 ? {commons_urls} : {})});
+    return localActions.convert(format, {url, catalog_url, ...(commons_urls !== null ? {commons_urls} : {})}, bitrate);
   });
   if (localScreen) ipcMain.handle('ttf:convert-local', (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
-        event.senderFrame.url !== screenUrl || args.length !== 1 ||
-        !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(args[0]))
+        event.senderFrame.url !== screenUrl || args.length !== 2 || !validQuality(...args))
       throw Error('Untrusted local export request');
-    return localActions.convert(args[0]);
+    return localActions.convert(args[0], null, args[1]);
   });
   win.show();
   if (packagedWindows && smoke) {

@@ -43,7 +43,10 @@ module.exports = function catalogSmoke(root) {
       get('catalogTracksBtn').click();
       await until(() => !get('catalogExport').classList.contains('hidden'));
       if (get('catalogTrackList').children.length !== 2) throw Error('Wrong ordered manifest');
-      get('catalogExportFormat').value = 'flac';
+      get('catalogExportFormat').value = 'mp3';
+      get('catalogExportFormat').dispatchEvent(new Event('change'));
+      if (get('catalogMp3Quality').hidden) throw Error('Missing MP3 quality selector');
+      get('catalogBitrate').value = '192k';
       get('commonsDiscoverBtn').click();
       await until(() => get('commonsCandidates').children.length === 1);
       if (get('commonsSources').value) throw Error('Discovery selected a source automatically');
@@ -68,7 +71,8 @@ module.exports = function catalogSmoke(root) {
       if (expected === 'done') {
         assert.equal(state.status, 'done');
         assert.equal(state.completed, 2);
-        assert.deepEqual(fs.readdirSync(state.folder).filter(n => n.endsWith('.flac')).sort(), ['001 - First.flac','002 - Repeat.flac']);
+        assert.equal(state.bitrate, '192k');
+        assert.deepEqual(fs.readdirSync(state.folder).filter(n => n.endsWith('.mp3')).sort(), ['001 - First.mp3','002 - Repeat.mp3']);
         if (button === 'commonsExportBtn') {
           const evidence = JSON.parse(fs.readFileSync(path.join(state.folder, 'sources.json'), 'utf8'));
           assert.equal(evidence.sources[0].sha256, original);

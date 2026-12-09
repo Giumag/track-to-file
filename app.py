@@ -29,7 +29,7 @@ from flask import Flask, jsonify, render_template, request, send_file, send_from
 from waitress import serve
 
 from track_matcher import score_candidate, normalize_text
-from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
+from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags, validate_export_bitrate
 from user_state import desktop_data_root, import_legacy_index
 from instance_lock import acquire_instance_lock
 from provider_environment import prepare_provider_environment, expand_host_path, expand_host_user
@@ -3091,7 +3091,7 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
             if row.get("state") == "ready" and row.get("file_path") in by_path}
 
 
-def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None):
+def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto"):
     canceled = False
     try:
         for relative, path in files.items():
@@ -3104,7 +3104,10 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None):
                 target = (folder / relative).with_suffix("." + fmt)
                 if not path_is_within(target, folder):
                     raise ValueError("Percorso di esportazione non valido")
-                export_audio(path, target, fmt, ffmpeg)
+                if fmt == "mp3":
+                    export_audio(path, target, fmt, ffmpeg, bitrate)
+                else:
+                    export_audio(path, target, fmt, ffmpeg)
                 with exports_lock:
                     exports[job_id]["completed"] += 1
             except Exception as exc:
@@ -3138,6 +3141,10 @@ def api_export(job_id):
     fmt = str(payload.get("format") or "")
     if fmt not in AUDIO_FORMATS:
         return jsonify({"error": "Formato non supportato."}), 400
+    try:
+        bitrate = validate_export_bitrate(fmt, payload.get("bitrate", "auto"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         return jsonify({"error": "FFmpeg non trovato. Esegui REPAIR e riprova."}), 503
@@ -3162,7 +3169,7 @@ def api_export(job_id):
         except OSError as exc:
             return jsonify({"error": f"Impossibile creare la cartella: {exc}"}), 400
         exports[job_id] = dict(status="running", format=fmt, folder=str(folder), total=len(files), completed=0, errors=[], current="")
-    threading.Thread(target=run_export, args=(job_id, files, folder, fmt, ffmpeg), daemon=True).start()
+    threading.Thread(target=run_export, args=(job_id, files, folder, fmt, ffmpeg, None, bitrate), daemon=True).start()
     return jsonify({"ok": True})
 
 
@@ -3178,6 +3185,7 @@ def local_export_destination(raw_destination):
 def local_export_plan(payload):
     if not isinstance(payload, dict) or payload.get("format") not in AUDIO_FORMATS:
         raise ValueError("Invalid export format.")
+    validate_export_bitrate(payload["format"], payload.get("bitrate", "auto"))
     raw_files, raw_destination = payload.get("files"), payload.get("destination")
     if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= 500:
         raise ValueError("Select 1–500 MP3 files.")
@@ -3295,7 +3303,7 @@ def run_catalog_online_export(payload, folder, fmt, ffmpeg):
                            "catalog_url": payload["catalog_url"]}, output, indent=2)
             with exports_lock:
                 exports[LOCAL_EXPORT_JOB].update(total=len(files), current="")
-            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup)
+            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"))
     except Exception as exc:
         with exports_lock:
             state = exports[LOCAL_EXPORT_JOB]
@@ -3318,6 +3326,7 @@ def api_local_export():
             fmt = payload["format"]
         else:
             files, destination, fmt = catalog_export_plan(payload) if DESKTOP_PREVIEW_CATALOG else local_export_plan(payload)
+        bitrate = validate_export_bitrate(fmt, payload.get("bitrate", "auto"))
     except (ValueError, TypeError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
     ffmpeg = shutil.which("ffmpeg")
@@ -3331,9 +3340,9 @@ def api_local_export():
             folder.mkdir(exist_ok=False)
         except OSError as exc:
             return jsonify({"error": str(exc)}), 400
-        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, errors=[], current="Acquiring Commons audio" if online else "")
+        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, errors=[], current="Acquiring Commons audio" if online else "")
         target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
-        threading.Thread(target=target, args=args, daemon=True).start()
+        threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate}, daemon=True).start()
     return jsonify({"ok": True})
 
 

@@ -26,8 +26,10 @@ const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const exportSmoke = smoke && process.argv.includes('--smoke-export');
 const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
 const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile');
-if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
-const localExport = localMenuSmoke || profileSmoke || (!smoke && (packagedWindows || process.argv.includes('--local-export')));
+const previewSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-preview');
+const previewFixture = previewSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-fixture'));
+if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
+const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && (packagedWindows || process.argv.includes('--local-export')));
 const persistentProfile = localExport && (!smoke || profileSmoke);
 const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
@@ -81,7 +83,7 @@ function start() {
   // Only the disposable scratch directory is ever removed by the parent.
   if (!persistentProfile || smoke) scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
-    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : '1',
+    TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : previewFixture ? 'preview-fixture' : '1',
     TTF_LOCAL_EXPORT_TOKEN: localExport ? localToken : '' };
   delete env.TTF_LEGACY_ROOT;
   delete env.TTF_DATA_ROOT;
@@ -296,6 +298,37 @@ app.whenReady().then(async () => {
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');
+    if (previewSmoke) {
+      const observed = await win.webContents.executeJavaScript(`(async () => {
+        const input = document.getElementById('spotifyUrl');
+        const button = document.getElementById('startBtn');
+        const status = document.getElementById('previewStatus');
+        const card = document.getElementById('previewCard');
+        const until = async predicate => {
+          for (let i = 0; i < 150; i++) {
+            if (predicate()) return;
+            await new Promise(resolve => setTimeout(resolve, 20));
+          }
+          throw Error('Preview UI timed out: ' + status.textContent);
+        };
+        for (const [url, title] of [['spotify:track:TTFTrack001', 'Demo track'], ['https://open.spotify.com/album/TTFAlbum001', 'Demo album / EP / compilation'], ['spotify:playlist:TTFPlaylist001', 'Demo playlist'], ['spotify:artist:TTFArtist001', 'Demo artist'], ['https://spotify.link/ttf-demo', 'Demo track']]) {
+          input.value = url;
+          input.dispatchEvent(new Event('input'));
+          await until(() => !card.classList.contains('hidden') && document.getElementById('previewTitle').textContent === title && status.textContent.includes('Demo preview ready'));
+          if (!document.getElementById('previewDetails').textContent.includes('https://open.spotify.com/') || document.getElementById('previewImage').hasAttribute('src')) throw Error('Unsafe or missing preview details');
+        }
+        input.value = 'https://evil.invalid/track/A';
+        button.click();
+        await until(() => status.textContent.includes('Invalid link'));
+        return card.classList.contains('hidden') && document.getElementById('downloadModal').classList.contains('hidden');
+      })()`);
+      const denied = await fetch(origin + '/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+      if (!observed || denied.status !== 403) throw Error('Preview fixture smoke failed');
+      console.log('PASS: real Electron offline music preview, four types, short link, invalid link and denied unauthenticated request');
+      smokeComplete = true;
+      win.close();
+      return;
+    }
     if (profileSmoke) {
       const system = await win.webContents.executeJavaScript("fetch('/api/system').then(r => r.json())");
       const expected = path.join(fs.realpathSync(process.env.TTF_SMOKE_PROFILE), 'downloads');

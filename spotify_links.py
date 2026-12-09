@@ -74,10 +74,11 @@ def _redirect_target(current: str, response) -> str:
     return normalize_spotify_http(urljoin(current, locations[0]), allow_http=False)
 
 
-def resolve_short_link(value: str, *, timeout: float = 15) -> str:
+def resolve_short_link(value: str, *, timeout: float = 15, opener=None) -> str:
     """Follow short-host hops only, stopping at a validated direct music URL."""
     current = normalize_spotify_http(value)
-    opener = build_opener(_NoRedirect())
+    if opener is None:
+        opener = build_opener(_NoRedirect())
     seen = set()
     for _ in range(MAX_REDIRECTS + 1):
         if is_music_url(current):

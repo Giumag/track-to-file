@@ -80,6 +80,7 @@ jobs:
           export TTF_PYTHON="$(command -v python)"
           export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-smoke.png"
           timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke
+          TTF_SMOKE_SCREENSHOT= timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-preview
           # An unexpected worker exit must close Electron with a failure status and clean scratch.
           crash_status=0
           timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-worker-crash > "$RUNNER_TEMP/ttf-worker-crash.log" 2>&1 || crash_status=$?

@@ -4,7 +4,8 @@ $ErrorActionPreference = 'Stop'
 if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
 if (Test-Path -LiteralPath $BuildRoot) { throw 'Build directory must not exist' }
 $source = Split-Path $PSScriptRoot -Parent
-$hostPython = (Get-Command python -CommandType Application).Source
+$hostPython = Join-Path $env:pythonLocation 'python.exe'
+if (-not (Test-Path -LiteralPath $hostPython -PathType Leaf)) { throw 'setup-python interpreter not found' }
 $build = New-Item -ItemType Directory -Path $BuildRoot
 $downloads = New-Item -ItemType Directory -Path (Join-Path $build.FullName 'downloads')
 $package = Join-Path $build.FullName 'Track to File'
@@ -59,11 +60,11 @@ if ($LASTEXITCODE -ne 0) { throw 'Bundled conversion regression failed' }
 $exe = Join-Path $package 'Track to File.exe'
 $env:TTF_SMOKE_SCREENSHOT = Join-Path $build.FullName 'window.png'
 foreach ($mode in @('window', 'local-menu')) {
-    $args = @('--smoke')
-    if ($mode -eq 'local-menu') { $args += '--smoke-local-menu'; $env:TTF_SMOKE_SCREENSHOT = '' }
+    $launchArgs = @('--smoke')
+    if ($mode -eq 'local-menu') { $launchArgs += '--smoke-local-menu'; $env:TTF_SMOKE_SCREENSHOT = '' }
     $stdout = Join-Path $build.FullName "$mode.log"
     $stderr = Join-Path $build.FullName "$mode-stderr.log"
-    $proc = Start-Process -FilePath $exe -ArgumentList $args -WorkingDirectory $build.FullName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+    $proc = Start-Process -FilePath $exe -ArgumentList $launchArgs -WorkingDirectory $build.FullName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
     Get-Content -LiteralPath $stdout
     Get-Content -LiteralPath $stderr
     if ($proc.ExitCode -ne 0) { throw "Packaged smoke failed: $mode" }

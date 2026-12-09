@@ -260,7 +260,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'ttf preview experiment'
-          & ./desktop/windows-preview.ps1 -BuildRoot $root 2>&1 | Tee-Object -FilePath (Join-Path $env:RUNNER_TEMP 'ttf-preview.log')
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-preview.log')
+          try { & ./desktop/windows-preview.ps1 -BuildRoot $root } finally { Stop-Transcript }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
         if: always()
         with:

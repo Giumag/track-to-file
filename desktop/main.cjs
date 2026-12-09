@@ -12,8 +12,12 @@ const t = (key, values) => localText(language, key, values);
 // Desktop shell; only the approved catalog and explicit audio sources are enabled.
 const root = path.resolve(__dirname, '..');
 const launchStarted = Date.now();
-const packagedWindows = app.isPackaged && process.platform === 'win32';
-const packagedUnix = app.isPackaged && ['darwin', 'linux'].includes(process.platform);
+// The internal unpacked Electron distribution retains its upstream executable
+// name, so app.isPackaged alone is false even with resources/app installed.
+// Recognize the actual bundle layout, never a renderer or environment flag.
+const packaged = app.isPackaged || root === path.resolve(process.resourcesPath, 'app');
+const packagedWindows = packaged && process.platform === 'win32';
+const packagedUnix = packaged && ['darwin', 'linux'].includes(process.platform);
 if (packagedWindows) {
   const system = process.env.SystemRoot || 'C:\\Windows';
   process.env.PATH = [path.join(process.resourcesPath, 'ffmpeg'), path.join(system, 'System32'), system].join(path.delimiter);
@@ -29,10 +33,10 @@ const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const exportSmoke = smoke && process.argv.includes('--smoke-export');
 const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
 const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile');
-const previewSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-preview');
-const catalogSmoke = !app.isPackaged && smoke && process.argv.includes('--smoke-catalog');
+const previewSmoke = !packaged && smoke && process.argv.includes('--smoke-preview');
+const catalogSmoke = !packaged && smoke && process.argv.includes('--smoke-catalog');
 let catalogSmokeRoot;
-const previewFixture = previewSmoke || (!app.isPackaged && !smoke && process.argv.includes('--preview-fixture'));
+const previewFixture = previewSmoke || (!packaged && !smoke && process.argv.includes('--preview-fixture'));
 if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke, catalogSmoke].filter(Boolean).length > 1) throw Error('Incompatible smoke modes');
 const previewCatalog = catalogSmoke || profileSmoke || (!smoke && !previewFixture && !process.argv.includes('--local-export'));
 if (previewCatalog && previewFixture) throw Error('Incompatible preview modes');

@@ -1,0 +1,43 @@
+# Build, install, exercise and uninstall the already verified internal preview.
+param([Parameter(Mandatory=$true)][string]$BuildRoot)
+$ErrorActionPreference = 'Stop'
+if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
+$package = Join-Path $BuildRoot 'Track to File'
+$installerDir = Join-Path $BuildRoot 'installer'
+$install = Join-Path $BuildRoot 'installed alpha'
+if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $installerDir)) { throw 'Disposable directories must not exist' }
+$compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Runner Inno Setup 6 compiler not found' }
+Write-Host "INSTALLER_COMPILER $((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion)"
+Write-Host "INSTALLER_COMPILER_SHA256 $((Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash)"
+New-Item -ItemType Directory -Path $installerDir | Out-Null
+& $compiler "/DPackageDir=$package" "/DInstallerDir=$installerDir" (Join-Path $PSScriptRoot 'windows-alpha.iss')
+if ($LASTEXITCODE -ne 0) { throw 'Installer compilation failed' }
+$setup = Join-Path $installerDir 'Track-to-File-0.1.0-alpha.1-windows-x64.exe'
+Write-Host "INSTALLER_BYTES $((Get-Item -LiteralPath $setup).Length)"
+Write-Host "INSTALLER_SHA256 $((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash)"
+$log = Join-Path $BuildRoot 'install.log'
+$p = Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="{0}"' -f $install),('/LOG="{0}"' -f $log)) -PassThru -Wait
+if ($p.ExitCode -ne 0) { throw "Installer exit $($p.ExitCode)" }
+$exe = Join-Path $install 'Track to File.exe'
+foreach ($file in @('Track to File.exe','resources/ffmpeg/ffmpeg.exe','resources/python/python.exe')) {
+    if ((Get-FileHash -LiteralPath (Join-Path $install $file)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $package $file)).Hash) { throw "Installed file mismatch: $file" }
+}
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+Remove-Item Env:TTF_PYTHON -ErrorAction SilentlyContinue
+$env:TTF_SMOKE_SCREENSHOT = Join-Path $BuildRoot 'installed-window.png'
+$stdout = Join-Path $BuildRoot 'installed-window.log'
+$stderr = Join-Path $BuildRoot 'installed-window-stderr.log'
+$p = Start-Process -FilePath $exe -ArgumentList @('--smoke','--smoke-local-menu') -WorkingDirectory $BuildRoot -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+Get-Content -LiteralPath $stdout
+Get-Content -LiteralPath $stderr
+if ($p.ExitCode -ne 0 -or -not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS: native local menu accepted export drained on close; retained outputs and original hashes verified' -Quiet)) { throw 'Installed local export smoke failed' }
+if (-not (Test-Path -LiteralPath $env:TTF_SMOKE_SCREENSHOT)) { throw 'Missing installed screenshot' }
+# Uninstall must preserve files that were not installed by Setup.
+$sentinel = Join-Path $install 'user-owned-sentinel.txt'
+Set-Content -LiteralPath $sentinel -Value 'preserve' -Encoding ascii
+$uninstallLog = Join-Path $BuildRoot 'uninstall.log'
+$p = Start-Process -FilePath (Join-Path $install 'unins000.exe') -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="{0}"' -f $uninstallLog)) -PassThru -Wait
+if ($p.ExitCode -ne 0) { throw "Uninstaller exit $($p.ExitCode)" }
+if ((Test-Path -LiteralPath $exe) -or (Get-Content -LiteralPath $sentinel -Raw).Trim() -ne 'preserve') { throw 'Uninstall failed or removed user-owned file' }
+Write-Host 'PASS: internal Windows installer, installed local conversion and uninstall preserving unowned file (no distribution)'

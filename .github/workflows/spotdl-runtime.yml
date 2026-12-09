@@ -5,6 +5,7 @@ on:
       - '.github/workflows/spotdl-runtime.yml'
       - 'spotdl_catalog.py'
       - 'app.py'
+      - 'desktop/windows-preview.ps1'
       - 'tests/spotdl_runtime_m2.py'
   workflow_dispatch:
 permissions:
@@ -136,5 +137,79 @@ jobs:
           path: |
             runtime-candidate.txt
             runtime-contract.log
+          if-no-files-found: warn
+          retention-days: 7
+  windows-embedded-runtime:
+    needs: spotapi-source-build
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      PIP_NO_INPUT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ecf4ba891a005785101badd0c2a471927b630da1
+          path: .runtime-audit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.11'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: spotapi-source-candidate
+          path: provider-candidate
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+      - name: Resolve Windows CPython 3.14 wheels at the existing candidate versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PYTHON'
+          from pathlib import Path
+          lock = Path('.runtime-audit/locks/candidate/windows-latest-python313.txt')
+          lines = [line.split(' --hash=', 1)[0] for line in lock.read_text().splitlines() if ' --hash=sha256:' in line]
+          assert lines.count('spotapi==1.2.8') == 1
+          lines.remove('spotapi==1.2.8')
+          Path('runtime-versions.txt').write_text('\n'.join(sorted(lines)) + '\n')
+          PYTHON
+          python -m pip install --dry-run --ignore-installed --no-deps --only-binary=:all: --index-url https://pypi.org/simple --report provider-candidate/pip-report.json -r runtime-versions.txt
+          python .runtime-audit/tools/dependency_inventory.py provider-candidate/pip-report.json provider-candidate 4.6.0
+          python - <<'PYTHON'
+          from pathlib import Path
+          import hashlib
+          root = Path('provider-candidate')
+          lines = (root / 'candidate-requirements.txt').read_text().splitlines()
+          assert sorted(line.split(' --hash=', 1)[0] for line in lines) == Path('runtime-versions.txt').read_text().splitlines()
+          wheel, = root.glob('spotapi-1.2.8-*.whl')
+          digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+          assert digest == '5671f8857a51d5d5744a890e418c9ece92484ecad84278ed032509aa6497fbb2'
+          (root / 'runtime-candidate.txt').write_text('\n'.join(lines + ['spotapi==1.2.8 --hash=sha256:' + digest]) + '\n')
+          PYTHON
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r provider-candidate/candidate-requirements.txt -d provider-candidate
+          python -m pip install --only-binary=:all: pip-audit==2.10.1
+          python -m pip_audit --strict --no-deps --disable-pip -r provider-candidate/runtime-candidate.txt --format json --output provider-candidate/pip-audit.json
+      - name: Assemble existing internal Windows preview with the provider runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'ttf provider preview'
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-provider-preview.log')
+          try { & ./desktop/windows-preview.ps1 -BuildRoot $root -ProviderCandidateRoot (Join-Path $PWD 'provider-candidate') } finally { Stop-Transcript }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-embedded-provider-evidence-only
+          path: |
+            provider-candidate/runtime-candidate.txt
+            provider-candidate/inventory.json
+            provider-candidate/pip-audit.json
+            ${{ runner.temp }}/ttf-provider-preview.log
+            ${{ runner.temp }}/ttf provider preview/provider-contract.log
+            ${{ runner.temp }}/ttf provider preview/wheel-report.json
           if-no-files-found: warn
           retention-days: 7

@@ -1,6 +1,8 @@
 # Internal Windows x64 assembly experiment. Never upload the assembled binaries.
-param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot)
+param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot, [string]$ProviderCandidateRoot)
 $ErrorActionPreference = 'Stop'
+# The provider experiment must never feed the existing alpha installer path.
+if ($ProviderCandidateRoot -and $AudioCandidateRoot) { throw 'Provider runtime experiment is internal only' }
 if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
 if (Test-Path -LiteralPath $BuildRoot) { throw 'Build directory must not exist' }
 $source = Split-Path $PSScriptRoot -Parent
@@ -39,7 +41,13 @@ $py = Join-Path $resources 'python'
 Expand-Archive -LiteralPath $python -DestinationPath $py
 # _pth isolates imports from the registry, user site and PYTHONPATH.
 Set-Content -LiteralPath (Join-Path $py 'python314._pth') -Encoding ascii -Value @('python314.zip', '.', 'site-packages', '../app')
-& $hostPython -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $source 'desktop/windows-preview-requirements.txt')
+if ($ProviderCandidateRoot) {
+    $providerWheel = Join-Path $ProviderCandidateRoot 'spotapi-1.2.8-py3-none-any.whl'
+    if ((Get-FileHash -LiteralPath $providerWheel -Algorithm SHA256).Hash -ne '5671f8857a51d5d5744a890e418c9ece92484ecad84278ed032509aa6497fbb2') { throw 'Unexpected source-built SpotAPI wheel' }
+    & $hostPython -m pip --isolated --disable-pip-version-check install --no-index --find-links $ProviderCandidateRoot --require-hashes --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $ProviderCandidateRoot 'runtime-candidate.txt')
+} else {
+    & $hostPython -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $source 'desktop/windows-preview-requirements.txt')
+}
 if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
 $ff = Join-Path $resources 'ffmpeg'
 New-Item -ItemType Directory -Path $ff | Out-Null
@@ -95,7 +103,7 @@ if ($AudioCandidateRoot) {
         Copy-Item -LiteralPath (Join-Path $ffroot[0].FullName $notice) -Destination (Join-Path $build.FullName "ffmpeg-$notice")
     }
 }
-foreach ($file in @('app.py','audio_export.py','track_matcher.py','user_state.py','instance_lock.py','provider_environment.py','spotify_links.py','musicbrainz_preview.py','commons_audio.py','VERSION','LICENSE','THIRD_PARTY_NOTICES.md','static','templates')) {
+foreach ($file in @('app.py','audio_export.py','track_matcher.py','user_state.py','instance_lock.py','provider_environment.py','spotify_links.py','musicbrainz_preview.py','commons_audio.py','spotdl_catalog.py','VERSION','LICENSE','THIRD_PARTY_NOTICES.md','static','templates')) {
     Copy-Item -LiteralPath (Join-Path $source $file) -Destination $app.FullName -Recurse
 }
 $desktop = New-Item -ItemType Directory -Path (Join-Path $app.FullName 'desktop')
@@ -108,6 +116,15 @@ Remove-Item Env:TTF_PYTHON -ErrorAction SilentlyContinue
 $embedded = Join-Path $py 'python.exe'
 & $embedded -c 'import sys, flask, waitress, mutagen; assert sys.version_info[:3] == (3, 14, 11); print(sys.version); print(sys.executable)'
 if ($LASTEXITCODE -ne 0) { throw 'Embedded Python import failed' }
+if ($ProviderCandidateRoot) {
+    # Exercise the actual staged app modules, not the checkout's app.py.
+    $testDir = New-Item -ItemType Directory -Path (Join-Path $app.FullName 'tests')
+    $contract = Join-Path $testDir.FullName 'spotdl_runtime_m2.py'
+    Copy-Item -LiteralPath (Join-Path $source 'tests/spotdl_runtime_m2.py') -Destination $contract
+    & $embedded $contract 2>&1 | Tee-Object -FilePath (Join-Path $build.FullName 'provider-contract.log')
+    if ($LASTEXITCODE -ne 0) { throw 'Embedded provider contract failed' }
+    Write-Host 'PASS: source-built spotDL runtime in the actual embedded Windows package (offline contract)'
+}
 & (Join-Path $ff 'ffmpeg.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed' }
 # Use the actual bundled engine and FFmpeg for all supported output formats.

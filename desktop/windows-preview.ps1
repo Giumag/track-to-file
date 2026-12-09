@@ -12,12 +12,12 @@ function Fetch-Verified($url, $name, $sha) {
     $file = Join-Path $downloads.FullName $name
     Invoke-WebRequest $url -OutFile $file
     $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-    if ($actual -ne $sha) { throw "Checksum mismatch: $name" }
+    if ($actual -ne $sha) { throw "Checksum mismatch: $name expected $sha actual $actual" }
     Write-Host "Verified SHA256 $name $actual"
     return $file
 }
 $electron = Fetch-Verified 'https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip' 'electron.zip' 'e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d'
-$python = Fetch-Verified 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embeddable-amd64.zip' 'python.zip' '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
+$python = Fetch-Verified 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embeddable-amd64.zip' 'python.zip' '0ba1ee4bfcbdc3a559d27e2e9ce76d04a7839947a23f46375872c755c0d463b8'
 $ffmpeg = Fetch-Verified 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' 'ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 Expand-Archive -LiteralPath $electron -DestinationPath $package
 Rename-Item -LiteralPath (Join-Path $package 'electron.exe') -NewName 'Track to File.exe'

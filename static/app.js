@@ -6,6 +6,8 @@ const clearUrlBtn = $('clearUrlBtn');
 const startBtn = $('startBtn');
 const errorBox = $('errorBox');
 const previewCard = $('previewCard');
+const previewFixture = document.body.dataset.previewFixture === 'true';
+const previewStatus = $('previewStatus');
 const previewImage = $('previewImage');
 const previewTitle = $('previewTitle');
 const previewType = $('previewType');
@@ -323,6 +325,7 @@ function setPreview(data, sourceUrl) {
   currentPreview = data;
   currentPreviewUrl = sourceUrl;
   previewTitle.textContent = data.title;
+  if (previewFixture) $('previewDetails').textContent = 'Demo offline · ' + data.canonical_url;
   previewType.textContent = typeLabels[data.type] || 'Spotify';
   if (data.thumbnail) {
     previewImage.src = data.thumbnail;
@@ -343,41 +346,51 @@ function clearPreview() {
   previewImage.removeAttribute('src');
 }
 
-async function requestPreview() {
+async function requestPreview(refresh = false) {
   const url = urlInput.value.trim();
   clearUrlBtn.classList.toggle('hidden', !url);
-  if (!url || (!url.includes('spotify.com') && !url.startsWith('spotify:') && !url.includes('spotify.link'))) {
+  if (previewController) previewController.abort();
+  if (!url || (!previewFixture && !url.includes('spotify.com') && !url.startsWith('spotify:') && !url.includes('spotify.link'))) {
     clearPreview();
+    if (previewStatus) previewStatus.textContent = '';
     return null;
   }
 
-  if (currentPreview && currentPreviewUrl === url) return currentPreview;
-  if (previewController) previewController.abort();
-  previewController = new AbortController();
+  if (!refresh && currentPreview && currentPreviewUrl === url) return currentPreview;
+  const controller = new AbortController();
+  previewController = controller;
+  if (previewStatus) previewStatus.textContent = 'Caricamento… / Loading…';
 
   try {
     const res = await fetch('/api/preview', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({url}),
-      signal: previewController.signal
+      body: JSON.stringify(previewFixture ? {url, refresh} : {url}),
+      signal: controller.signal
     });
     const data = await res.json();
+    if (controller.signal.aborted || urlInput.value.trim() !== url) return null;
     if (!res.ok) {
       clearPreview();
+      if (previewStatus) previewStatus.textContent = res.status === 400 ? 'Link non valido / Invalid link' : 'Anteprima non disponibile nella demo / Not available in demo';
       return null;
     }
     setPreview(data, url);
+    if (previewStatus) previewStatus.textContent = 'Anteprima demo pronta / Demo preview ready';
     return data;
   } catch (err) {
-    if (err.name !== 'AbortError') clearPreview();
+    if (!controller.signal.aborted && urlInput.value.trim() === url && err.name !== 'AbortError') {
+      clearPreview();
+      if (previewStatus) previewStatus.textContent = 'Errore anteprima / Preview error';
+    }
     return null;
   }
 }
 
 function schedulePreview() {
-  currentPreview = null;
-  currentPreviewUrl = '';
+  if (previewController) previewController.abort();
+  clearPreview();
+  if (previewStatus) previewStatus.textContent = '';
   window.clearTimeout(previewTimer);
   previewTimer = window.setTimeout(requestPreview, 420);
 }
@@ -756,16 +769,23 @@ pasteBtn.addEventListener('click', async () => {
 clearUrlBtn.addEventListener('click', () => {
   urlInput.value = '';
   clearUrlBtn.classList.add('hidden');
+  if (previewController) previewController.abort();
+  window.clearTimeout(previewTimer);
   clearPreview();
+  if (previewStatus) previewStatus.textContent = '';
   urlInput.focus();
 });
 
 urlInput.addEventListener('input', schedulePreview);
 urlInput.addEventListener('paste', () => window.setTimeout(schedulePreview, 20));
 urlInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') openDownloadChooser();
+  if (event.key === 'Enter') previewFixture ? refreshFixturePreview() : openDownloadChooser();
 });
-startBtn.addEventListener('click', openDownloadChooser);
+function refreshFixturePreview() {
+  window.clearTimeout(previewTimer);
+  return requestPreview(true);
+}
+startBtn.addEventListener('click', previewFixture ? refreshFixturePreview : openDownloadChooser);
 
 downloadModalClose.addEventListener('click', closeDownloadChooser);
 cancelModalBtn.addEventListener('click', closeDownloadChooser);

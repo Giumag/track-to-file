@@ -29,3 +29,7 @@
 | Local app data, themes, EN/IT, keyboard, notifications, updates, drag/drop, safe shutdown | Original browser UI; desktop additions | NOT RUN / new work | M2–M6 acceptance; no active job interruption, accessibility, update verification |
 
 No row establishes real provider parity or legal permission merely because a mock passes. No universal availability claim. Lossless export from MP3 is transcoding, not lossless acquisition.
+
+## P1 desktop preview checkpoint
+
+The opt-in offline demo exposes the existing link/metadata screen through authenticated POST `/api/preview`. `tests/test_m2_preview_fixture.py` covers the synthetic four-type catalog, canonical URL, placeholder (no remote artwork), restricted short redirect, unknown IDs, refresh and denied mutations. The Electron `--smoke-preview` checks actual UI rendering when run. This is fixture scope only; live metadata, artwork, acquisition and full desktop parity remain open. See CI results for observed HTTP and Electron outcomes; do not infer passes from test presence.

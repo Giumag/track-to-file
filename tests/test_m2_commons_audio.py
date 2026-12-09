@@ -1,0 +1,134 @@
+"""Mock provider transport with real generated audio, worker and FFmpeg."""
+import hashlib
+import io
+import json
+import shutil
+import sys
+import tempfile
+import time
+from pathlib import Path
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+
+from test_m2_catalog_export import app, fixture, row, FIRST, URL, CATALOG
+import commons_audio as commons
+
+PAGE = 'https://commons.wikimedia.org/wiki/File:Fixture.mp3'
+MEDIA = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Fixture.mp3'
+LICENSE = 'https://creativecommons.org/publicdomain/zero/1.0/'
+
+
+def response(audio, **overrides):
+    info = dict(url=MEDIA, size=len(audio), sha1=hashlib.sha1(audio).hexdigest(), mime='audio/mpeg',
+                extmetadata={'LicenseUrl': {'value': LICENSE}, 'LicenseShortName': {'value': 'CC0'}})
+    info.update(overrides)
+    return json.dumps({'query': {'pages': [{'ns': 6, 'title': 'File:Fixture.mp3', 'imageinfo': [info]}]}}).encode()
+
+
+def transport(metadata, audio):
+    def open_url(url):
+        if url.startswith('https://commons.wikimedia.org/w/api.php?'):
+            assert parse_qs(urlsplit(url).query)['titles'] == ['File:Fixture.mp3']
+            return io.BytesIO(metadata)
+        assert url == MEDIA
+        return io.BytesIO(audio)
+    return open_url
+
+
+def main():
+    ffmpeg = shutil.which('ffmpeg')
+    assert ffmpeg
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        source = root / 'fixture.mp3'
+        fixture(source, ffmpeg, FIRST, 'USABC2300001')
+        audio = source.read_bytes()
+        for invalid in [[], [PAGE, PAGE], [PAGE + '?a=1'], [PAGE.replace('https:', 'http:')],
+                        [PAGE.replace('commons.wikimedia.org', 'commons.wikimedia.org.evil')],
+                        [PAGE.replace('Fixture', '%2fetc')], [PAGE.replace('.mp3', '.ogg')]]:
+            with patch.object(commons, '_open', side_effect=AssertionError('network forbidden')):
+                try:
+                    commons.acquire(invalid, root, lambda: False)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(invalid)
+        cases = [({'extmetadata': {}}, audio, 1),
+                 ({'extmetadata': {'LicenseUrl': {'value': LICENSE}, 'LicenseShortName': {'value': 'CC0'}, 'Restrictions': {'value': 'restricted'}}}, audio, 1),
+                 ({'url': MEDIA.replace('upload.wikimedia.org', '127.0.0.1')}, audio, 1),
+                 ({'mime': 'text/html'}, audio, 1), ({'size': commons.MAX_FILE + 1}, audio, 1),
+                 ({'sha1': '0' * 40}, audio, 2), ({}, audio[:-1], 2), ({}, audio + b'X', 2)]
+        for index, (override, body, calls) in enumerate(cases):
+            target = root / f'reject-{index}'
+            target.mkdir()
+            with patch.object(commons, '_open', side_effect=transport(response(audio, **override), body)) as fetch:
+                try:
+                    commons.acquire([PAGE], target, lambda: False)
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError(override)
+                assert fetch.call_count == calls
+        with patch.object(commons, '_open', side_effect=AssertionError('network forbidden')):
+            try:
+                commons.acquire([PAGE], root, lambda: True)
+            except InterruptedError:
+                pass
+            else:
+                raise AssertionError('Cancellation ignored')
+        manifest = {'tracks': [row(FIRST, 'First', 'USABC2300001'), row(FIRST, 'Repeat', 'USABC2300001')]}
+        payload = dict(commons_urls=[PAGE], url=URL, catalog_url=CATALOG, format='flac')
+        job = app.LOCAL_EXPORT_JOB
+        for label, body, expected in [('success', audio, 'done'), ('bad', b'not audio', 'error')]:
+            folder = root / label
+            folder.mkdir()
+            app.exports[job] = dict(status='running', format='flac', folder=str(folder), total=1, completed=0, errors=[], current='Acquiring Commons audio')
+            with patch.object(app, 'catalog_manifest_for_selection', return_value=manifest), patch.object(commons, '_open', side_effect=transport(response(body), body)):
+                app.run_catalog_online_export(payload, folder, 'flac', ffmpeg)
+            assert app.exports[job]['status'] == expected, app.exports[job]
+            if expected == 'done':
+                assert sorted(p.name for p in folder.glob('*.flac')) == ['001 - First.flac', '002 - Repeat.flac']
+                evidence = json.loads((folder / 'sources.json').read_text())
+                assert evidence['sources'][0]['sha256'] == hashlib.sha256(audio).hexdigest()
+                assert evidence['outputs'] == {'001 - First.flac': '001.mp3', '002 - Repeat.flac': '001.mp3'}
+            else:
+                assert not list(folder.iterdir())
+        assert source.read_bytes() == audio
+        print('PASS: Commons explicit CC0 and origin/size/hash gates, cancellation, real ordered FFmpeg export from mocked acquired audio, provenance and invalid audio rejection')
+        if '--unit-only' not in sys.argv:
+            route(root, payload, manifest, audio)
+
+
+def route(root, payload, manifest, audio):
+    token, capability = 'ab' * 32, 'cd' * 32
+    with patch.object(app, 'SESSION_TOKEN', token), patch.object(app, 'LOCAL_EXPORT_TOKEN', capability), \
+         patch.object(app, 'DESKTOP_SPIKE', 'preview-catalog'), patch.object(app, 'DESKTOP_PREVIEW_CATALOG', True), \
+         patch.object(app, 'catalog_manifest_for_selection', return_value=manifest), \
+         patch.object(commons, '_open', side_effect=transport(response(audio), audio)) as fetch:
+        client = app.app.test_client()
+        base = f'http://127.0.0.1:{app.PORT}'
+        auth = {app.SESSION_HEADER: token}
+        parent = {**auth, 'X-Track-To-File-Local-Export': capability}
+        endpoint = '/api/local-export'
+        payload = {**payload, 'destination': str(root)}
+        for headers in ({}, auth):
+            assert client.post(endpoint, json=payload, base_url=base, headers=headers).status_code == 403
+        for invalid in ({**payload, 'commons_urls': ['https://evil.invalid/']}, {**payload, 'files': []}):
+            assert client.post(endpoint, json=invalid, base_url=base, headers=parent).status_code == 400
+        assert fetch.call_count == 0
+        r = client.post(endpoint, json=payload, base_url=base, headers=parent)
+        assert r.status_code == 200, r.data
+        deadline = time.monotonic() + 15
+        while True:
+            state = client.get(endpoint, base_url=base, headers=parent).json
+            if state['status'] != 'running':
+                break
+            assert time.monotonic() < deadline
+            time.sleep(.05)
+        assert state['status'] == 'done' and state['completed'] == 2, state
+        assert fetch.call_count == 2
+    print('PASS: parent-only online export route, rejected unauthorized inputs, real worker and FFmpeg (mocked network)')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,80 @@
+'use strict';
+// Actual renderer, preload, IPC, worker and FFmpeg; provider transport and OS dialogs are fixtures.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const PAGE = 'https://commons.wikimedia.org/wiki/File:Fixture.mp3';
+module.exports = function catalogSmoke(root) {
+  const source = path.join(root, 'Fixture.mp3');
+  const output = path.join(root, 'output');
+  fs.mkdirSync(output);
+  const hash = () => createHash('sha256').update(fs.readFileSync(source)).digest('hex');
+  const original = hash();
+  let approvals = [0, 1, 0, 1], error, questions = 0;
+  const dialogs = {
+    async showOpenDialog(_win, options) {
+      return {canceled: false, filePaths: [options.filters ? source : output]};
+    },
+    async showMessageBox(_win, options) {
+      if (options.type === 'question') {
+        if (++questions > 2) assert.ok(options.detail.includes(PAGE));
+        assert.ok(approvals.length, 'Unexpected rights prompt');
+        return {response: approvals.shift()};
+      }
+      return {response: 0};
+    },
+    showErrorBox(_title, message) { error = message; },
+  };
+  return {dialogs, async run(win, request) {
+    const evaluate = script => win.webContents.executeJavaScript(script);
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      const until = async predicate => {
+        for (let i = 0; i < 500; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error('Catalog smoke timed out: ' + get('catalogExportStatus').textContent);
+      };
+      get('spotifyUrl').value = 'https://open.spotify.com/album/ABC123';
+      get('startBtn').click();
+      await until(() => !get('catalogTracks').classList.contains('hidden'));
+      get('catalogTracksBtn').click();
+      await until(() => !get('catalogExport').classList.contains('hidden'));
+      if (get('catalogTrackList').children.length !== 2) throw Error('Wrong ordered manifest');
+      get('catalogExportFormat').value = 'flac';
+      get('commonsSources').value = ${JSON.stringify(PAGE)};
+    })()`);
+    assert.equal(await evaluate("fetch('/api/local-export').then(r=>r.status)"), 403);
+    assert.equal(await evaluate("window.trackToFileLocal.convertCatalogOnline('flac','https://open.spotify.com/album/ABC123','https://musicbrainz.org/release/12345678-1234-1234-1234-123456789abc',['https://evil.invalid/']).then(()=>false,()=>true)"), true);
+    for (const [button, expected] of [['catalogExportBtn','canceled'], ['catalogExportBtn','done'], ['commonsExportBtn','canceled'], ['commonsExportBtn','done']]) {
+      const status = expected === 'done' ? 'Done' : 'Canceled';
+      await evaluate(`(async () => {
+        const button = document.getElementById(${JSON.stringify(button)});
+        button.click();
+        for (let i=0; i<500; i++) {
+          if (!button.disabled && document.getElementById('catalogExportStatus').textContent.includes(${JSON.stringify(status)})) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error('Catalog export UI timed out: ' + document.getElementById('catalogExportStatus').textContent);
+      })()`);
+      assert.ifError(error ? Error(error) : null);
+      const state = await request();
+      if (expected === 'done') {
+        assert.equal(state.status, 'done');
+        assert.equal(state.completed, 2);
+        assert.deepEqual(fs.readdirSync(state.folder).filter(n => n.endsWith('.flac')).sort(), ['001 - First.flac','002 - Repeat.flac']);
+        if (button === 'commonsExportBtn') {
+          const evidence = JSON.parse(fs.readFileSync(path.join(state.folder, 'sources.json'), 'utf8'));
+          assert.equal(evidence.sources[0].sha256, original);
+          assert.equal(evidence.sources[0].page, PAGE);
+        }
+      } else assert.equal(fs.readdirSync(output).length, button === 'catalogExportBtn' ? 0 : 1);
+    }
+    assert.equal(approvals.length, 0);
+    assert.equal(hash(), original);
+    assert.equal(fs.readdirSync(output).length, 2);
+    console.log('PASS: real Electron catalog local and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
+  }};
+};

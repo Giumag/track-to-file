@@ -9,6 +9,9 @@ on:
       - 'desktop/build-audio-ffmpeg.sh'
       - 'desktop/unix-provider-preview.sh'
       - 'desktop/windows-preview.ps1'
+      - 'desktop/windows-local-provider-trial.ps1'
+      - 'desktop/windows-trial-bootstrap.ps1'
+      - 'desktop/windows-provider-trial-lock.txt'
       - 'desktop/windows-wheel-notices.py'
       - 'desktop/provider-sources.py'
       - 'desktop/windows-alpha-smoke.ps1'
@@ -296,5 +299,35 @@ jobs:
             ${{ runner.temp }}/ttf provider preview/provider-contract.log
             ${{ runner.temp }}/ttf provider preview/provider-audio-contract.log
             ${{ runner.temp }}/ttf provider preview/wheel-report.json
+          if-no-files-found: warn
+          retention-days: 7
+  windows-personal-trial:
+    needs: spotapi-source-build
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: spotapi-source-candidate
+          path: trial-candidate
+      - name: Exercise the personal trial from Windows PowerShell without preinstalled build tools
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP 'trial-candidate.zip'
+          Compress-Archive -LiteralPath (Join-Path $PWD 'trial-candidate/spotapi-1.2.8-py3-none-any.whl') -DestinationPath $zip
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-personal-trial.log')
+          try { & ./desktop/windows-trial-bootstrap.ps1 -SpotApiCandidateZip $zip -BuildRoot (Join-Path $env:RUNNER_TEMP 'ttf personal trial') -CITrialSmoke } finally { Stop-Transcript }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-personal-trial-evidence-only
+          path: |
+            ${{ runner.temp }}/ttf-personal-trial.log
+            ${{ runner.temp }}/ttf personal trial/preview/*-contract.log
+            ${{ runner.temp }}/ttf personal trial/preview/unified.log
           if-no-files-found: warn
           retention-days: 7

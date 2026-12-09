@@ -3,10 +3,11 @@
 param(
     [Parameter(Mandatory=$true)][string]$SpotApiCandidateZip,
     [Parameter(Mandatory=$true)][string]$PythonExe,
-    [string]$BuildRoot = (Join-Path $env:LOCALAPPDATA 'TrackToFile-DeveloperTrial')
+    [string]$BuildRoot = (Join-Path $env:LOCALAPPDATA 'TrackToFile-DeveloperTrial'),
+    [switch]$CITrialSmoke
 )
 $ErrorActionPreference = 'Stop'
-if ($env:GITHUB_ACTIONS -eq 'true') { throw 'Personal-use build only; use the CI recipe on runners.' }
+if ($CITrialSmoke.IsPresent -ne ($env:GITHUB_ACTIONS -eq 'true')) { throw 'CI trial mode is for the internal test only.' }
 if ($env:OS -ne 'Windows_NT' -or -not [Environment]::Is64BitOperatingSystem) { throw 'Windows x64 required.' }
 $PythonExe = (Resolve-Path -LiteralPath $PythonExe).Path
 $SpotApiCandidateZip = (Resolve-Path -LiteralPath $SpotApiCandidateZip).Path
@@ -53,7 +54,7 @@ foreach ($name in @('PATH','RUNNER_ARCH','pythonLocation','TTF_PYTHON','TTF_SMOK
 try {
     $env:RUNNER_ARCH = 'X64'
     $env:pythonLocation = Split-Path -Parent $PythonExe
-    & (Join-Path $PSScriptRoot 'windows-preview.ps1') -BuildRoot (Join-Path $BuildRoot 'preview') -ProviderCandidateRoot $candidate -LocalProviderTrial
+    & (Join-Path $PSScriptRoot 'windows-preview.ps1') -BuildRoot (Join-Path $BuildRoot 'preview') -ProviderCandidateRoot $candidate -LocalProviderTrial -CITrialSmoke:$CITrialSmoke
 } finally {
     foreach ($name in $oldEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $oldEnv[$name], 'Process') }
 }

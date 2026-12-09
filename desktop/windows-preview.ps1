@@ -1,8 +1,9 @@
 # Internal Windows x64 assembly experiment. Never upload the assembled binaries.
-param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot, [string]$ProviderCandidateRoot, [switch]$LocalProviderTrial)
+param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot, [string]$ProviderCandidateRoot, [switch]$LocalProviderTrial, [switch]$CITrialSmoke)
 $ErrorActionPreference = 'Stop'
 # The provider experiment remains internal and must use the source-built audio candidate.
-if ($LocalProviderTrial -and ($env:GITHUB_ACTIONS -eq 'true' -or -not $ProviderCandidateRoot -or $AudioCandidateRoot)) { throw 'Local provider trial requires a personal non-CI build with the pinned upstream FFmpeg archive' }
+if ($CITrialSmoke -and (-not $LocalProviderTrial -or $env:GITHUB_ACTIONS -ne 'true')) { throw 'Invalid CI trial smoke mode' }
+if ($LocalProviderTrial -and (($env:GITHUB_ACTIONS -eq 'true' -and -not $CITrialSmoke) -or -not $ProviderCandidateRoot -or $AudioCandidateRoot)) { throw 'Local provider trial requires a personal build or internal smoke with the pinned upstream FFmpeg archive' }
 if ($ProviderCandidateRoot -and -not $AudioCandidateRoot -and -not $LocalProviderTrial) { throw 'Provider preview requires verified source-built FFmpeg' }
 if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
 if (Test-Path -LiteralPath $BuildRoot) { throw 'Build directory must not exist' }

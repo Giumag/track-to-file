@@ -30,7 +30,11 @@ def main():
         hashes = [digest(p) for p in inputs]
         payload = dict(files=[str(p) for p in [*inputs, inputs[0]]], destination=str(output), format='flac')
         files, destination, fmt = app.local_export_plan(payload)
-        assert len(files) == 2 and len({name.casefold() for name in files}) == 2 and destination == output
+        assert len(files) == 2, files
+        assert len({name.casefold() for name in files}) == 2, files
+        # The planner returns canonical paths; Windows temporary paths may use
+        # short names or aliases even when they identify the same directory.
+        assert destination == output.resolve(strict=True), (destination, output)
         for invalid in [dict(files=[]), dict(files=['relative.mp3']), dict(files=[str(sentinel)]), dict(destination=str(app.BASE_DIR)), dict(destination=str(output / 'missing')), dict(format='mp3'), dict(destination='relative')]:
             try:
                 app.local_export_plan({**payload, **invalid})

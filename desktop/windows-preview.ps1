@@ -124,6 +124,8 @@ if ($ProviderCandidateRoot) {
     & $embedded $contract 2>&1 | Tee-Object -FilePath (Join-Path $build.FullName 'provider-contract.log')
     if ($LASTEXITCODE -ne 0) { throw 'Embedded provider contract failed' }
     Write-Host 'PASS: source-built spotDL runtime in the actual embedded Windows package (offline contract)'
+    & $embedded $contract --audio-contract 2>&1 | Tee-Object -FilePath (Join-Path $build.FullName 'provider-audio-contract.log')
+    if ($LASTEXITCODE -ne 0) { throw 'Embedded spotDL audio contract failed' }
 }
 & (Join-Path $ff 'ffmpeg.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed' }

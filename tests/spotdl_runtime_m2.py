@@ -120,5 +120,111 @@ def main():
         print('PASS: actual pinned runtime imports, five provider classes, official client selection; synthetic metadata, no live acquisition')
 
 
+def audio_contract():
+    """Use the original matcher and actual spotDL/yt-dlp/FFmpeg on a loopback WAV."""
+    import hashlib
+    import math
+    import shutil
+    import struct
+    import threading
+    import wave
+    from functools import partial
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    def loopback_only(event, args):
+        if event in {'socket.connect', 'socket.sendto'}:
+            address = args[1]
+            if isinstance(address, tuple) and address[0] not in {'127.0.0.1', '::1'}:
+                raise RuntimeError('External network forbidden in audio fixture')
+        if event in {'socket.getaddrinfo', 'socket.gethostbyname', 'socket.gethostbyaddr'}:
+            if args[0] not in {None, 'localhost', '127.0.0.1', '::1'}:
+                raise RuntimeError('External DNS forbidden in audio fixture')
+
+    sys.addaudithook(loopback_only)
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    ffmpeg = shutil.which('ffmpeg')
+    assert ffmpeg, 'FFmpeg must be available in the tested runtime'
+    with tempfile.TemporaryDirectory(prefix='ttf-spotdl-audio-') as home, patch.dict(os.environ, {
+            'HOME': home, 'USERPROFILE': home, 'XDG_CONFIG_HOME': home, 'XDG_CACHE_HOME': home,
+            'NO_PROXY': '127.0.0.1,localhost', 'no_proxy': '127.0.0.1,localhost'}):
+        import app
+        from mutagen.id3 import ID3
+        from mutagen.mp3 import MP3
+        from spotdl.download.downloader import Downloader
+        from spotdl.types.result import Result
+        from spotdl.types.song import Song
+
+        root = Path(home)
+        public = root / 'fixture'
+        public.mkdir()
+        source = public / 'tone.wav'
+        with wave.open(str(source), 'wb') as audio:
+            audio.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
+            audio.writeframes(b''.join(struct.pack('<h', int(5000 * math.sin(2 * math.pi * 440 * i / 44100)))
+                                       for i in range(88200)))
+        original = hashlib.sha256(source.read_bytes()).hexdigest()
+        requests = []
+
+        class Handler(SimpleHTTPRequestHandler):
+            def do_GET(self):
+                requests.append(self.path)
+                super().do_GET()
+
+            def log_message(self, *_args):
+                pass
+
+        with ThreadingHTTPServer(('127.0.0.1', 0), partial(Handler, directory=public)) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            downloader = None
+            try:
+                url = f'http://127.0.0.1:{server.server_port}/tone.wav'
+                song = Song.from_missing_data(name='Fixture tone', artist='Fixture Artist', artists=['Fixture Artist'],
+                    genres=['fixture'], album_id='FixtureAlbum', album_name='Fixture Album', album_artist='Fixture Artist',
+                    album_type='album', duration=2, year=2025, date='2025-01-02', disc_number=1, disc_count=1,
+                    track_number=1, tracks_count=1, song_id='FixtureA', url=ROOT+'track/FixtureA',
+                    isrc='USABC2500001', explicit=False, publisher='Fixture')
+                good = Result(source='youtube-music', url=url, verified=True, name=song.name, duration=2,
+                              author=song.artist, artists=tuple(song.artists), result_id='local-fixture',
+                              isrc_search=True, explicit=False, album=song.album_name)
+                bad = Result(**{**good.json, 'url': url+'?wrong-duration', 'duration': 60})
+                with patch.object(app, '_provider_results', return_value=[bad, good]):
+                    match = app.resolve_song_candidates(song.json, quick=True)
+                    assert match['deferred'] and [c['url'] for c in match['candidates']] == [url]
+                    rescue = app.resolve_song_candidates(song.json, exclude_sources={url})
+                    assert not rescue['candidates'], rescue
+                rows = app.resolved_manifest_rows([song.json], {song.url: match}, 0)
+                assert len(rows) == 1 and rows[0]['download_url'] == url
+                resolved = Song.from_dict(rows[0])
+                downloader = Downloader(settings={
+                    'audio_providers': ['youtube'], 'lyrics_providers': [], 'ffmpeg': ffmpeg,
+                    'format': 'mp3', 'bitrate': '192k', 'output': str(root / 'output' / '{title}.{output-ext}'),
+                    'overwrite': 'skip', 'skip_album_art': True, 'simple_tui': True, 'threads': 1,
+                    'scan_for_songs': False, 'fetch_albums': False, 'sponsor_block': False, 'generate_lrc': False})
+                _, output = downloader.search_and_download(resolved)
+                assert output is not None and output.is_file(), downloader.errors
+                assert requests and set(requests) == {'/tone.wav'}, requests
+                tags = ID3(output)
+                assert tags['TIT2'].text[0] == song.name and tags['WOAS'].url == song.url
+                assert tags['TSRC'].text[0] == song.isrc
+                media = MP3(output)
+                assert 1.8 < media.info.length < 2.3 and abs(media.info.bitrate - 192000) <= 1000
+                output_hash = hashlib.sha256(output.read_bytes()).hexdigest()
+                before = len(requests)
+                _, reused = downloader.search_and_download(resolved)
+                assert reused == output and len(requests) == before
+                assert hashlib.sha256(output.read_bytes()).hexdigest() == output_hash
+                assert hashlib.sha256(source.read_bytes()).hexdigest() == original
+                print('PASS: original v3.7 matcher and resolved manifest -> actual spotDL/yt-dlp loopback download, FFmpeg MP3, tags, skip and source preservation')
+            finally:
+                if downloader is not None:
+                    downloader.loop.close()
+                server.shutdown()
+                thread.join(timeout=5)
+
+
 if __name__ == '__main__':
-    main()
+    if '--audio-contract' in sys.argv:
+        audio_contract()
+    else:
+        main()

@@ -65,6 +65,15 @@
         <button id="catalogTracksBtn" class="input-action" type="button">Elenca tracce / List tracks</button>
         <p id="catalogTracksStatus" role="status" aria-live="polite"></p>
         <ol id="catalogTrackList"></ol>
+        <div id="catalogExport" class="hidden">
+          <label for="catalogExportFormat">Formato / Format</label>
+          <select id="catalogExportFormat">
+            {% for format in ['flac', 'wav', 'm4a', 'opus', 'ogg', 'aiff'] %}<option value="{{ format }}">{{ format|upper }}</option>{% endfor %}
+          </select>
+          <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
+          <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
+          <p id="catalogExportStatus" role="status" aria-live="polite"></p>
+        </div>
       </section>
       {% endif %}
 

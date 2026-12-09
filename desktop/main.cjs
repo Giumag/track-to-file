@@ -32,6 +32,7 @@ if ([exportSmoke, crashSmoke, localMenuSmoke, profileSmoke, previewSmoke].filter
 const previewCatalog = !app.isPackaged && !smoke && process.argv.includes('--preview-catalog');
 if (previewCatalog && previewFixture) throw Error('Incompatible preview modes');
 const localExport = localMenuSmoke || profileSmoke || (!smoke && !previewFixture && !previewCatalog && (packagedWindows || process.argv.includes('--local-export')));
+const localExportEnabled = localExport || previewCatalog;
 const persistentProfile = localExport && (!smoke || profileSmoke);
 const localScreen = localExport && !profileSmoke;
 let localSmokeFixture, localDialogs = dialog;
@@ -47,7 +48,7 @@ function stop() {
       await new Promise((resolve, reject) => {
         let killDeadline;
         const onExit = () => { clearTimeout(timer); clearTimeout(killDeadline); resolve(); };
-        const timer = (exportSmoke || localExport) ? undefined : setTimeout(() => {
+        const timer = (exportSmoke || localExportEnabled) ? undefined : setTimeout(() => {
           // Only safe for this read-only worker. Never delete state while it is alive.
           try { worker.kill('SIGKILL'); } catch (error) {
             worker.removeListener('exit', onExit);
@@ -63,7 +64,7 @@ function stop() {
         worker.stdin.end();
       });
     }
-    if ((exportSmoke || localExport) && worker?.exitCode !== 0) throw Error('Export worker failed; state retained');
+    if ((exportSmoke || localExportEnabled) && worker?.exitCode !== 0) throw Error('Export worker failed; state retained');
     if (scratch) fs.rmSync(scratch, { recursive: true, force: true });
   })();
   return stopPromise;
@@ -86,7 +87,7 @@ function start() {
   if (!persistentProfile || smoke) scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'ttf-spike-'));
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
     TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : previewFixture ? 'preview-fixture' : previewCatalog ? 'preview-catalog' : '1',
-    TTF_LOCAL_EXPORT_TOKEN: localExport ? localToken : '' };
+    TTF_LOCAL_EXPORT_TOKEN: localExportEnabled ? localToken : '' };
   delete env.TTF_LEGACY_ROOT;
   delete env.TTF_DATA_ROOT;
   if (!persistentProfile) env.TTF_DATA_ROOT = scratch;
@@ -136,7 +137,7 @@ function installLocalMenu(origin) {
     if (!response.ok) throw Error(data.error || 'Export request failed');
     return data;
   };
-  const convert = async format => {
+  const convert = async (format, catalog = null) => {
     if (localBusy || stopping) return 'busy';
     localBusy = true;
     try {
@@ -146,9 +147,9 @@ function installLocalMenu(origin) {
       if (destination.canceled || stopping) return 'canceled';
       const confirmation = await localDialogs.showMessageBox(win, { type: 'question', buttons: [t('Cancel'), t('Convert')], defaultId: 0, cancelId: 0,
         message: t('Convert {count} authorized MP3 file(s) to {format}?', { count: files.filePaths.length, format: format.toUpperCase() }),
-        detail: t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
+        detail: (catalog ? catalog.catalog_url + '\n' : '') + t('Only use audio you own or have permission to convert. Originals remain unchanged. Output: ') + destination.filePaths[0] });
       if (confirmation.response !== 1 || stopping) return 'canceled';
-      await request('', { files: files.filePaths, destination: destination.filePaths[0], format });
+      await request('', { files: files.filePaths, destination: destination.filePaths[0], format, ...(catalog || {}) });
       let state;
       do {
         state = await request();
@@ -172,7 +173,7 @@ function installLocalMenu(origin) {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
     { label: t('File'), submenu: [
-      { label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) },
+      ...(!previewCatalog ? [{ label: t('Convert local MP3s…'), submenu: formats.map(format => ({ label: format.toUpperCase(), click: () => void convert(format) })) }] : []),
       { label: t('Cancel export after current file'), click: async () => {
         try { await request('/cancel', {}); } catch (error) { if (!stopping) localDialogs.showErrorBox(t('Local export'), error.message); }
       } },
@@ -186,7 +187,7 @@ function installLocalMenu(origin) {
 }
 
 function confirmClose() {
-  if (!localExport || !localBusy || closeApproved || !win || win.isDestroyed()) return true;
+  if (!localExportEnabled || !localBusy || closeApproved || !win || win.isDestroyed()) return true;
   closeApproved = localDialogs.showMessageBoxSync(win, { type: 'question', buttons: [t('Keep open'), t('Finish and close')], cancelId: 0, defaultId: 0,
     message: t('Finish any accepted export before closing?') }) === 1;
   return closeApproved;
@@ -211,7 +212,7 @@ app.on('window-all-closed', () => app.quit());
 app.whenReady().then(async () => {
   // Exercise Italian on Linux CI and English on Windows CI; normal launches follow the OS.
   language = localMenuSmoke ? (process.platform === 'linux' ? 'it' : 'en')
-    : localExport && /^it(?:[-_]|$)/i.test(app.getLocale()) ? 'it' : 'en';
+    : localExportEnabled && /^it(?:[-_]|$)/i.test(app.getLocale()) ? 'it' : 'en';
   const origin = await start();
   const trusted = url => { try { const parsed = new URL(url); return parsed.protocol === 'http:' && parsed.origin === origin; } catch { return false; } };
   const isolated = session.fromPartition('ttf-spike');
@@ -264,7 +265,17 @@ app.whenReady().then(async () => {
     localSmokeFixture = require('./local_menu_smoke.cjs')(language);
     localDialogs = localSmokeFixture.dialogs;
   }
-  const localActions = localExport ? installLocalMenu(origin) : null;
+  const localActions = localExportEnabled ? installLocalMenu(origin) : null;
+  if (previewCatalog) ipcMain.handle('ttf:convert-catalog', (event, ...args) => {
+    const [format, url, catalog_url] = args;
+    if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
+        event.senderFrame.url !== screenUrl || args.length !== 3 ||
+        !['wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) ||
+        typeof url !== 'string' || url.length > 2048 || typeof catalog_url !== 'string' ||
+        !/^https:\/\/musicbrainz\.org\/(recording|release)\/[0-9a-f-]{36}$/.test(catalog_url))
+      throw Error('Untrusted catalog export request');
+    return localActions.convert(format, {url, catalog_url});
+  });
   if (localScreen) ipcMain.handle('ttf:convert-local', (event, ...args) => {
     if (event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
         event.senderFrame.url !== screenUrl || args.length !== 1 ||

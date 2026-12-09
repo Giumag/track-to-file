@@ -348,6 +348,8 @@ let catalogTracksController;
 function resetCatalogTracks() {
   if (!previewCatalog) return;
   catalogTracksController?.abort();
+  $('catalogExport').classList.add('hidden');
+  $('catalogExportStatus').textContent = '';
   $('catalogTracks').classList.add('hidden');
   $('catalogTrackList').replaceChildren();
   $('catalogTracksStatus').textContent = '';
@@ -361,6 +363,8 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
   const controller = new AbortController();
   catalogTracksController = controller;
   $('catalogTracksBtn').disabled = true;
+  $('catalogExport').classList.add('hidden');
+  $('catalogExportStatus').textContent = '';
   $('catalogTrackList').replaceChildren();
   $('catalogTracksStatus').textContent = 'Caricamento… / Loading…';
   try {
@@ -377,11 +381,28 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
       $('catalogTrackList').append(li);
     }
     $('catalogTracksStatus').textContent = `${data.track_count} · MusicBrainz · Solo metadati / Metadata only`;
+    if (window.trackToFileLocal?.convertCatalog) $('catalogExport').classList.remove('hidden');
   } catch (error) {
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksStatus').textContent = 'Elenco non disponibile / List unavailable: ' + error.message;
   } finally {
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksBtn').disabled = false;
   }
+});
+
+if (previewCatalog) $('catalogExportBtn').addEventListener('click', async () => {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  const button = $('catalogExportBtn');
+  button.disabled = true;
+  $('catalogExportStatus').textContent = 'Seleziona i file e conferma / Select files and confirm';
+  try {
+    const result = await window.trackToFileLocal.convertCatalog($('catalogExportFormat').value, url, preview.catalog_url);
+    if (currentPreview === preview && currentPreviewUrl === url)
+      $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
+  } catch (error) {
+    if (currentPreview === preview) $('catalogExportStatus').textContent = 'Errore / Error: ' + error.message;
+  } finally { button.disabled = false; }
 });
 
 function clearPreview() {

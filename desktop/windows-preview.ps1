@@ -18,34 +18,16 @@ function Fetch-Verified($url, $name, $sha) {
     return $file
 }
 $electron = Fetch-Verified 'https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-win32-x64.zip' 'electron.zip' 'e7677a96d51a3c6f4eb6b3d9fc68600f50720e31b9d9ce2f5afab1bbe091348d'
-# Use the signed artifact linked from the CPython release page, not the distinct
-# embeddable-amd64 archive tested in CI #39/#40.
-$pythonUrl = 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip'
-$python = Fetch-Verified $pythonUrl 'python.zip' '9e35319bffedab8b36ad44d8f377cb4f1733bcec257a0b6d04d94f01486ddb38'
-$fingerprint = '7ED10B6531D7C8E1BC296021FC624643487034E5'
-$signature = Join-Path $downloads.FullName 'python.zip.asc'
-$key = Join-Path $downloads.FullName 'python-release-key.asc'
-Invoke-WebRequest "$pythonUrl.asc" -OutFile $signature
-Invoke-WebRequest 'https://keybase.io/stevedower/pgp_keys.asc?fingerprint=7ed10b6531d7c8e1bc296021fc624643487034e5' -OutFile $key
-$gpg = (Get-Command gpg.exe -CommandType Application | Select-Object -First 1).Source
-New-Item -ItemType Directory -Path (Join-Path $downloads.FullName 'gnupg') | Out-Null
-# Git for Windows GnuPG can use MSYS paths. Relative paths also work with native GnuPG.
-Push-Location -LiteralPath $downloads.FullName
-try {
-    $gpgOptions = @('--no-options', '--homedir', './gnupg', '--batch', '--no-auto-key-retrieve')
-    & $gpg @gpgOptions --import ./python-release-key.asc
-    if ($LASTEXITCODE -ne 0) { throw 'CPython release key import failed' }
-    $status = @(& $gpg @gpgOptions --status-fd 1 --verify ./python.zip.asc ./python.zip)
-    $verifyExit = $LASTEXITCODE
-} finally { Pop-Location }
-$status | Write-Host
-$valid = @($status | Where-Object { $_ -match '^\[GNUPG:\] VALIDSIG ' })
-$bad = @($status | Where-Object { $_ -match '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|KEYEXPIRED|SIGEXPIRED|KEYREVOKED|NO_PUBKEY)\b' })
-if ($verifyExit -ne 0 -or $valid.Count -ne 1 -or $bad.Count -ne 0) { throw 'CPython release signature verification failed' }
-$fields = $valid[0] -split '\s+'
-# GnuPG VALIDSIG ends with the primary-key fingerprint when a subkey signed.
-if ($fields.Count -lt 12 -or $fields[-1] -cne $fingerprint) { throw 'Unexpected CPython primary signing key' }
-Write-Host "PASS: CPython release signature verified against $fingerprint"
+# CPython 3.14+ uses Sigstore exclusively. Pin the official release archive
+# and verify the bundle against the PSF's published release-manager identity.
+$pythonUrl = 'https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip'
+$python = Fetch-Verified $pythonUrl 'python.zip' '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964'
+$signature = Join-Path $downloads.FullName 'python.zip.sigstore'
+Invoke-WebRequest "$pythonUrl.sigstore" -OutFile $signature
+$cosign = (Get-Command cosign.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+& $cosign verify-blob --bundle $signature --certificate-identity 'hugo@python.org' --certificate-oidc-issuer 'https://github.com/login/oauth' $python
+if ($LASTEXITCODE -ne 0) { throw 'CPython Sigstore release verification failed' }
+Write-Host 'PASS: CPython 3.14.11 release signature verified'
 if (-not $AudioCandidateRoot) {
     $ffmpeg = Fetch-Verified 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' 'ffmpeg.zip' 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 }
@@ -56,7 +38,7 @@ $app = New-Item -ItemType Directory -Path (Join-Path $resources 'app')
 $py = Join-Path $resources 'python'
 Expand-Archive -LiteralPath $python -DestinationPath $py
 # _pth isolates imports from the registry, user site and PYTHONPATH.
-Set-Content -LiteralPath (Join-Path $py 'python313._pth') -Encoding ascii -Value @('python313.zip', '.', 'site-packages', '../app')
+Set-Content -LiteralPath (Join-Path $py 'python314._pth') -Encoding ascii -Value @('python314.zip', '.', 'site-packages', '../app')
 & $hostPython -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: --target (Join-Path $py 'site-packages') --report (Join-Path $build.FullName 'wheel-report.json') -r (Join-Path $source 'desktop/windows-preview-requirements.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
 $ff = Join-Path $resources 'ffmpeg'
@@ -87,6 +69,7 @@ if ($AudioCandidateRoot) {
     }
     $mutagen = Fetch-Verified 'https://files.pythonhosted.org/packages/81/e6/64bc71b74eef4b68e61eb921dcf72dabd9e4ec4af1e11891bbd312ccbb77/mutagen-1.47.0.tar.gz' 'mutagen-1.47.0.tar.gz' '719fadef0a978c31b4cf3c956261b3c58b6948b32023078a2117b1de09f0fc99'
     Copy-Item -LiteralPath $mutagen -Destination $sourceKit.FullName
+    Copy-Item -LiteralPath $signature -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $source 'THIRD_PARTY_NOTICES.md') -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $build.FullName 'wheel-report.json') -Destination $sourceKit.FullName
     Copy-Item -LiteralPath (Join-Path $build.FullName 'wheel-notices.json') -Destination $sourceKit.FullName
@@ -123,7 +106,7 @@ Set-Content -LiteralPath (Join-Path $app.FullName 'package.json') -Encoding asci
 $env:PATH = "$ff;$env:SystemRoot\System32;$env:SystemRoot"
 Remove-Item Env:TTF_PYTHON -ErrorAction SilentlyContinue
 $embedded = Join-Path $py 'python.exe'
-& $embedded -c 'import sys, flask, waitress, mutagen; print(sys.version); print(sys.executable)'
+& $embedded -c 'import sys, flask, waitress, mutagen; assert sys.version_info[:3] == (3, 14, 11); print(sys.version); print(sys.executable)'
 if ($LASTEXITCODE -ne 0) { throw 'Embedded Python import failed' }
 & (Join-Path $ff 'ffmpeg.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed' }

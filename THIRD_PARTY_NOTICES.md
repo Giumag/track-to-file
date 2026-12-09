@@ -9,7 +9,7 @@ This preview is limited to authorized local MP3 conversion. No spotDL, yt-dlp or
 | Component | Version | License / notice location |
 | --- | --- | --- |
 | Electron | 45.6.1 | MIT; root LICENSE and LICENSES.chromium.html, including Chromium and Node.js third-party notices |
-| CPython | 3.13.17 | Python Software Foundation license and incorporated notices; resources/python/LICENSE.txt |
+| CPython | 3.14.11 (candidate) | Python Software Foundation license and incorporated notices; resources/python/LICENSE.txt |
 | FFmpeg | 9.1 | LGPL candidate (no --enable-gpl or --enable-nonfree); resources/ffmpeg/LICENSE.md, COPYING.LGPLv2.1, COPYING.LGPLv3, ffmpeg-license.txt |
 | LAME | 4.0 | LGPL; resources/ffmpeg/licenses/LAME-COPYING and LAME-LICENSE |
 | libogg | 1.3.6 | BSD-style; resources/ffmpeg/licenses/libogg-COPYING |
@@ -20,7 +20,7 @@ This preview is limited to authorized local MP3 conversion. No spotDL, yt-dlp or
 
 FFmpeg is a separate executable invoked by the application, not linked into Electron or Python. The audio source kit includes the exact five source archives, checksums, build recipe, signing material, compiler inventory and FFmpeg configuration. The same-run source kit also includes the pinned Mutagen sdist, wheel report and exact checked-out application source with commit identifier. Do not remove the license notices or restrict lawful modification/replacement of the audio executable. Publish the exact corresponding source kit alongside any future binary release, not a mutable upstream branch or expiring CI artifact.
 
-Sources: https://ffmpeg.org/legal.html ; https://pypi.org/project/mutagen/1.47.0/ ; https://github.com/electron/electron/tree/v45.6.1 ; https://www.python.org/downloads/release/python-31317/ .
+Sources: https://ffmpeg.org/legal.html ; https://pypi.org/project/mutagen/1.47.0/ ; https://github.com/electron/electron/tree/v45.6.1 ; https://www.python.org/downloads/release/python-31411/ .
 
 Still open: exact Electron/Chromium third-party source obligations, wheel license and provenance review, toolchain runtime notices, codec patent considerations, dependency vulnerability review, compiler version/license confirmation, and clean-machine manual test. Source-kit generation is a concrete compliance improvement, not legal clearance or public release authorization.
 

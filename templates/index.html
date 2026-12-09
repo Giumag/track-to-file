@@ -78,6 +78,16 @@
             </select>
             <small>La ricodifica non migliora la sorgente. / Re-encoding does not improve source quality.</small>
           </div>
+          <label for="catalogLayout">Struttura cartelle / Folder layout</label>
+          <select id="catalogLayout">
+            <option value="content">Cartella del contenuto / Content folder</option>
+            <option value="flat">File direttamente / Files directly</option>
+            <option value="album">Album</option>
+            <option value="artist">Artista / Artist</option>
+            <option value="artist_album">Artista / Album · Artist / Album</option>
+            <option value="content_artist_album">Contenuto / Artista / Album · Content / Artist / Album</option>
+          </select>
+          <small>I file esistenti non vengono sovrascritti. / Existing files are never overwritten.</small>
           <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
           <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
           <details>

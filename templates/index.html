@@ -60,6 +60,14 @@
         <span class="preview-ok">✓</span>
       </div>
 
+      {% if preview_catalog %}
+      <section id="catalogTracks" class="hidden" aria-label="Tracce / Tracks">
+        <button id="catalogTracksBtn" class="input-action" type="button">Elenca tracce / List tracks</button>
+        <p id="catalogTracksStatus" role="status" aria-live="polite"></p>
+        <ol id="catalogTrackList"></ol>
+      </section>
+      {% endif %}
+
       <details class="advanced">
         <summary>Opzioni avanzate</summary>
         <div class="advanced-grid">

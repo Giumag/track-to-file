@@ -37,3 +37,7 @@ The opt-in offline demo exposes the existing link/metadata screen through authen
 ## P1 open-catalog increment
 
 The optional MusicBrainz preview resolves exact public track, album and artist URL relationships to titles and catalog IDs. Local mocked transport checks pass; live probe and authenticated route require separate observed evidence. No artwork, playlist enumeration, short-link resolution, Spotify API access or acquisition in this mode. P1 remains partial.
+
+## P2 ordered catalog manifest
+
+Track/album enumeration uses the exact MusicBrainz relation, preserving ordered occurrences, credits, duration and ISRCs where present. Deterministic unit tests pass; authenticated route and actual network enumeration require separate evidence. No Spotify track identity, audio source authorization, artist/playlist enumeration or export integration is implied.

@@ -2845,6 +2845,10 @@ def api_preview():
     if not valid:
         return jsonify({"error": validation_error}), 400
     try:
+        if DESKTOP_PREVIEW_CATALOG and payload.get("manifest") is True:
+            from musicbrainz_preview import catalog_manifest
+
+            return jsonify(catalog_manifest(fetch_spotify_preview(spotify_url)))
         if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
             return jsonify(fetch_spotify_preview(spotify_url, refresh=payload.get("refresh") is True))
         return jsonify(fetch_spotify_preview(spotify_url))

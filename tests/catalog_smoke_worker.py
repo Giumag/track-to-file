@@ -55,6 +55,10 @@ def main():
                         extmetadata={'LicenseUrl': {'value': 'https://creativecommons.org/publicdomain/zero/1.0/'}, 'LicenseShortName': {'value': 'CC0'}})
             return io.BytesIO(json.dumps({'query': {'pages': [{'ns': 6, 'title': 'File:Fixture.mp3', 'imageinfo': [info]}]}}).encode())
         assert url == MEDIA
+        failure = root / 'fail-next-download'
+        if failure.exists():
+            failure.unlink()
+            return io.BytesIO(b'invalid')
         return io.BytesIO(audio)
 
     mb._catalog_json = catalog_json

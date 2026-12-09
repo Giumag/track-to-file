@@ -132,7 +132,7 @@ def reject_external_requests():
     if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
         return jsonify({"error": "Sessione non autorizzata."}), 403
 
-    if request.path in {"/api/local-export", "/api/local-export/cancel"}:
+    if request.path in {"/api/local-export", "/api/local-export/cancel", "/api/local-export/library", "/api/local-export/folder"}:
         if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and LOCAL_EXPORT_TOKEN and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
             return None
         return jsonify({"error": "Local export is restricted to the desktop parent."}), 403
@@ -3488,6 +3488,69 @@ def api_local_export():
         target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
         threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata, "index_plan": plan}, daemon=True).start()
     return jsonify({"ok": True})
+
+
+def desktop_library_entry(key, entry):
+    """Explicit desktop index membership only; never scan a shared directory."""
+    fmt = entry.get("export_format")
+    raw = entry.get("destination_root")
+    layout = entry.get("layout")
+    content = entry.get("content_folder")
+    if not isinstance(fmt, str) or fmt not in AUDIO_FORMATS or not key.startswith(f"desktop-export:{fmt}:") or not isinstance(layout, str) or layout not in OUTPUT_LAYOUTS:
+        return None
+    if not isinstance(raw, str) or not Path(raw).is_absolute() or not isinstance(content, str):
+        return None
+    if content and (content in {".", ".."} or Path(content).name != content or "/" in content or "\\" in content):
+        return None
+    if bool(content) != (layout in DEDICATED_LAYOUTS):
+        return None
+    root = Path(raw)
+    folder = root / content
+    if folder.resolve() != folder or any(path_is_within(folder, p) for p in (BASE_DIR, DATA_ROOT)):
+        return None
+    files = entry.get("files")
+    if not isinstance(files, list):
+        return None
+    present = set()
+    tracked = set()
+    for value in files:
+        if not isinstance(value, str) or Path(value).is_absolute() or ".." in Path(value).parts:
+            continue
+        candidate = root / value
+        if candidate.suffix.lower() != "." + fmt or not path_is_within(candidate, folder) or candidate.resolve() != candidate:
+            continue
+        tracked.add(value)
+        if candidate.is_file():
+            present.add(value)
+    if not tracked:
+        return None
+    return dict(id=key, title=str(entry.get("title") or folder.name), format=fmt,
+                layout=layout, folder=str(folder), available=len(present), tracked=len(tracked),
+                can_open=folder.is_dir())
+
+
+@app.get("/api/local-export/library")
+def api_desktop_library():
+    try:
+        entries = [item for key, entry in load_index().items() if (item := desktop_library_entry(key, entry)) is not None]
+    except (OSError, RuntimeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 500
+    return jsonify({"entries": sorted(entries, key=lambda item: (item["title"].casefold(), item["id"]))})
+
+
+@app.post("/api/local-export/folder")
+def api_desktop_folder():
+    payload = request.get_json(silent=True)
+    key = payload.get("id") if isinstance(payload, dict) else None
+    if not isinstance(key, str):
+        return jsonify({"error": "Invalid library entry."}), 400
+    try:
+        item = desktop_library_entry(key, load_index().get(key, {}))
+    except (OSError, RuntimeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 500
+    if item is None or not item["can_open"]:
+        return jsonify({"error": "Export folder unavailable."}), 404
+    return jsonify({"folder": item["folder"]})
 
 
 @app.get("/api/local-export")

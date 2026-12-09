@@ -165,6 +165,16 @@
     </section>
     {% endif %}
 
+    {% if preview_catalog %}
+    <section class="card composer" aria-labelledby="exportLibraryHeading">
+      <h2 id="exportLibraryHeading">Esportazioni catalogo / Catalog exports</h2>
+      <button id="refreshExportLibrary" class="input-action" type="button">Aggiorna / Refresh</button>
+      <button id="retryCatalogJob" class="input-action" type="button" disabled>Riprova ultimo job / Retry last job</button>
+      <p id="exportLibraryStatus" role="status" aria-live="polite"></p>
+      <ul id="exportLibraryList"></ul>
+    </section>
+    {% endif %}
+
     <section id="jobPanel" class="card job-panel hidden">
       <div class="status-head">
         <div>

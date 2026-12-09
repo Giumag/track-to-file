@@ -469,9 +469,43 @@ async function exportCatalog(online = false) {
       $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
   } catch (error) {
     if (currentPreview === preview) $('catalogExportStatus').textContent = 'Errore / Error: ' + error.message;
-  } finally { buttons.forEach(button => button.disabled = false); }
+  } finally { buttons.forEach(button => button.disabled = false); void refreshExportLibrary(); }
+}
+async function refreshExportLibrary() {
+  const api = window.trackToFileLocal;
+  if (!previewCatalog || !api?.library) return;
+  const list = $('exportLibraryList'), status = $('exportLibraryStatus');
+  try {
+    const data = await api.library();
+    list.replaceChildren();
+    $('retryCatalogJob').disabled = !data.canRetry;
+    for (const entry of data.entries) {
+      const li = document.createElement('li');
+      const title = document.createElement('span');
+      title.textContent = `${entry.title} · ${entry.format.toUpperCase()} · ${entry.available}/${entry.tracked} `;
+      title.title = entry.folder;
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'input-action';
+      button.textContent = 'Apri cartella / Open folder'; button.disabled = !entry.can_open;
+      button.addEventListener('click', async () => {
+        try { await api.openExportFolder(entry.id); }
+        catch (error) { status.textContent = error.message; }
+      });
+      li.append(title, button); list.append(li);
+    }
+    status.textContent = data.entries.length ? '' : 'Nessuna esportazione indicizzata / No indexed exports';
+  } catch (error) { status.textContent = error.message; $('retryCatalogJob').disabled = true; }
 }
 if (previewCatalog) {
+  $('refreshExportLibrary').addEventListener('click', refreshExportLibrary);
+  $('retryCatalogJob').addEventListener('click', async () => {
+    const button = $('retryCatalogJob');
+    button.disabled = true;
+    try { await window.trackToFileLocal.retryCatalog(); }
+    catch (error) { $('exportLibraryStatus').textContent = error.message; }
+    finally { await refreshExportLibrary(); }
+  });
+  void refreshExportLibrary();
   const format = $('localConvertFormat'), quality = $('localConvertBitrate'), button = $('localConvertBtn');
   format.addEventListener('change', () => { $('localConvertQuality').hidden = format.value !== 'mp3'; });
   button.addEventListener('click', async () => {
@@ -483,7 +517,7 @@ if (previewCatalog) {
       $('localConvertStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
     } catch (error) {
       $('localConvertStatus').textContent = 'Errore / Error: ' + error.message;
-    } finally { button.disabled = format.disabled = quality.disabled = false; }
+    } finally { button.disabled = format.disabled = quality.disabled = false; void refreshExportLibrary(); }
   });
   $('catalogExportFormat').addEventListener('change', () => { $('catalogMp3Quality').hidden = $('catalogExportFormat').value !== 'mp3'; });
   $('catalogExportBtn').addEventListener('click', () => exportCatalog());

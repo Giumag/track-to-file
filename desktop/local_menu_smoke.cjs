@@ -58,7 +58,7 @@ module.exports = function createLocalMenuSmoke() {
     for (const [selection, authorization] of [[[canceled], []], [[selected, canceled], []], [[selected, destination], [0]]]) {
       picks = selection; approvals = authorization;
       await win.webContents.executeJavaScript("document.getElementById('convert').click()");
-      await until(async () => !busy() && await win.webContents.executeJavaScript("document.getElementById('status').textContent === 'Selection canceled.'"));
+      await until(async () => !busy() && await win.webContents.executeJavaScript("document.getElementById('status').textContent === 'Canceled.'"));
       assert.equal(picks.length + approvals.length, 0);
       assert.equal((await request()).status, 'idle');
       assert.deepEqual(fs.readdirSync(output), []);

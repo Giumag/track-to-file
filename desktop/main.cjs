@@ -278,6 +278,15 @@ app.whenReady().then(async () => {
       blocked: (await fetch('/api/start', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})).status,
       external: await fetch('http://127.0.0.1:' + (location.port === '49152' ? '49153' : '49152') + '/').then(() => false, () => true)
     }))()`);
+    // The local page's CSP can reject fetch before the session filter sees it.
+    // Independently exercise the filter via the same isolated session.
+    if (localScreen) {
+      const filterBefore = blockedRequests;
+      const externalUrl = 'http://127.0.0.1:' + (new URL(origin).port === '49152' ? '49153' : '49152') + '/';
+      const sessionRejected = await isolated.fetch(externalUrl).then(() => false, () => true);
+      if (!sessionRejected || blockedRequests <= filterBefore) throw Error('Session external request filter failed');
+      console.log('PASS: local renderer and isolated session independently block external requests');
+    }
     if (!result.ui || result.node !== 'undefined' || result.system !== 200 || result.blocked !== 403 || !result.external || blockedRequests <= before)
       throw Error('Desktop smoke assertion failed: ' + JSON.stringify({ ...result, externalRequestBlocked: blockedRequests > before }));
     console.log('PASS: authenticated renderer DOM, sandbox settings, read-only gate and blocked external request');

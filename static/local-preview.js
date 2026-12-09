@@ -3,7 +3,7 @@ const convert = document.getElementById('convert');
 const format = document.getElementById('format');
 const status = document.getElementById('status');
 const messages = {
-  done: 'Conversion complete.', canceled: 'Selection canceled.', partial: 'Some files could not be converted.',
+  done: 'Conversion complete.', canceled: 'Canceled.', partial: 'Some files could not be converted.',
   error: 'Conversion failed. See the dialog for details.', busy: 'Another conversion is active.'
 };
 if (window.trackToFileLocal) {

@@ -88,14 +88,19 @@ def route_test():
             assert response.json['track_count'] == (1 if kind == 'track' else 2)
             assert app.catalog_manifest_for_selection({**payload, 'catalog_url': expected}) == response.json
             reject(lambda: app.catalog_manifest_for_selection({**payload, 'catalog_url': 'wrong'}))
-            assert client.post('/api/preview', json={**payload, 'discover': True}, headers=headers, base_url=base).status_code == 403
+            with patch('commons_audio.discover', return_value={'recordings': 1, 'limited': False, 'candidates': []}) as discover:
+                result = client.post('/api/preview', json={**payload, 'catalog_url': expected, 'discover': True}, headers=headers, base_url=base)
+                assert result.status_code == 200 and result.json['catalog_url'] == expected, result.data
+                assert discover.call_args.args[0]['source'] == 'spotdl'
+                assert client.post('/api/preview', json={**payload, 'catalog_url': 'wrong', 'discover': True}, headers=headers, base_url=base).status_code == 422
+                assert discover.call_count == 1
             assert SECRET not in response.get_data(as_text=True)
         assert resolve.call_count == 4
         url = ROOT+'playlist/Fixture'
         resolve.side_effect = lambda *a: [dict(rows('playlist')[0], list_length=2, year=2025)]
         response = client.post('/api/preview', json={'url': url, 'manifest': True, 'refresh': True}, headers=headers, base_url=base)
         assert response.status_code != 200
-    print('PASS: authenticated direct spotDL preview, cached lists, identity, partial list rejection and denied online acquisition (mock catalog)')
+    print('PASS: authenticated direct spotDL preview, cached lists, identity, partial list rejection and authorized discovery identity (mock catalog)')
 
 
 if __name__ == '__main__':

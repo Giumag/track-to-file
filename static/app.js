@@ -420,7 +420,6 @@ async function loadCatalogTracks(releaseUrl = null, offset = 0) {
       return;
     }
     selectedCatalogUrl = data.catalog_url;
-    $('commonsSources').closest('details').classList.toggle('hidden', data.source === 'spotdl');
     for (const track of data.tracks) {
       const li = document.createElement('li');
       const number = track.disc_number ? `${track.disc_number}-${track.track_number} · ` : '';
@@ -489,7 +488,7 @@ async function exportCatalog(online = false) {
   const url = urlInput.value.trim();
   if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
   const catalogUrl = selectedCatalogUrl;
-  if (!catalogUrl || (online && preview.source === 'spotdl')) return;
+  if (!catalogUrl) return;
   const sources = online ? $('commonsSources').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : null;
   if (online && (!sources.length || sources.length > 20)) {
     $('catalogExportStatus').textContent = 'Inserisci 1–20 link Commons / Enter 1–20 Commons links';

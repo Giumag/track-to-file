@@ -321,7 +321,7 @@ app.whenReady().then(async () => {
         !validQuality(format, bitrate) ||
         typeof url !== 'string' || url.length > 2048 || typeof catalog_url !== 'string' ||
         (!/^https:\/\/musicbrainz\.org\/(recording|release)\/[0-9a-f-]{36}$/.test(catalog_url) &&
-          !(commons_urls === null && /^spotdl-manifest:[0-9a-f]{64}$/.test(catalog_url))))
+          !/^spotdl-manifest:[0-9a-f]{64}$/.test(catalog_url)))
       throw Error('Untrusted catalog export request');
     return localActions.convert(format, {url, catalog_url, layout, reuse, refresh_tags, ...(commons_urls !== null ? {commons_urls} : {})}, bitrate);
   });

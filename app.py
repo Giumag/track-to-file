@@ -2889,8 +2889,6 @@ def api_preview():
         return jsonify({"error": validation_error}), 400
     try:
         if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
-            if payload.get("discover") is True:
-                return jsonify({"error": "Online acquisition is not enabled for the spotDL catalog."}), 403
             if payload.get("manifest") is True:
                 return jsonify(direct_spotdl_manifest(spotify_url, refresh=payload.get("refresh") is True))
         if DESKTOP_PREVIEW_CATALOG and payload.get("discover") is True:
@@ -3476,7 +3474,7 @@ def direct_spotdl_manifest(url, *, refresh=False):
         return manifest
 
 
-def spotdl_export_files(manifest, sources):
+def spotdl_export_files(manifest, sources, *, require_isrc=False):
     """Use v3.7 track URL / ISRC identities, with strict duration and conflict checks."""
     from mutagen.mp3 import MP3
 
@@ -3504,6 +3502,8 @@ def spotdl_export_files(manifest, sources):
         for row in rows:
             if row["url"] != identity:
                 continue
+            if require_isrc and (not isrcs or not row["isrcs"] or not isrcs.issubset(row["isrcs"])):
+                raise ValueError(f"Missing or conflicting required ISRC: {path.name}")
             if isrcs and row["isrcs"] and not isrcs.issubset(row["isrcs"]):
                 raise ValueError(f"Conflicting ISRC: {path.name}")
             if abs(audio.info.length - row["duration"]) > 2:
@@ -3677,11 +3677,19 @@ def run_catalog_online_export(payload, folder, fmt, ffmpeg):
             if canceled():
                 raise InterruptedError("Acquisition canceled.")
             manifest = catalog_manifest_for_selection(payload)
-            if len({row["recording_mbid"] for row in manifest["tracks"]}) != len(payload["commons_urls"]):
-                raise ValueError("Provide one Commons source per distinct recording.")
+            spotify = manifest.get("source") == "spotdl"
+            identity = "url" if spotify else "recording_mbid"
+            if len({row[identity] for row in manifest["tracks"]}) != len(payload["commons_urls"]):
+                raise ValueError("Provide one Commons source per distinct track.")
+            if spotify and any(not row["isrcs"] for row in manifest["tracks"]):
+                raise ValueError("Commons acquisition requires an ISRC for each Spotify track.")
             paths, evidence = acquire(payload["commons_urls"], Path(temp), canceled)
-            files = catalog_export_files(manifest, paths)
+            files = (spotdl_export_files(manifest, paths, require_isrc=True) if spotify
+                     else catalog_export_files(manifest, paths))
             metadata = catalog_export_metadata(files, manifest)
+            if spotify:
+                for row in metadata.values():
+                    row["spotify_manifest_url"] = row["url"]
             plan = None
             if "layout" in payload:
                 folder, files, metadata, plan = catalog_layout_plan(payload, folder, files, metadata, manifest)
@@ -3721,8 +3729,6 @@ def api_local_export():
                 raise ValueError("Invalid spotDL manifest export.")
             files, destination, fmt, metadata, manifest = spotdl_export_plan(payload)
         elif online:
-            if SPOTDL_OFFICIAL:
-                raise ValueError("Online acquisition is not enabled for the spotDL catalog.")
             from commons_audio import titles
             if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload or not all(isinstance(payload.get(k), str) for k in ("url", "catalog_url")):
                 raise ValueError("Invalid online catalog export.")

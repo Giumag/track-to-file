@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from test_m2_catalog_export import app, fixture, row, FIRST, URL, CATALOG
 from mutagen import File
+from mutagen.id3 import ID3, WOAS
 import commons_audio as commons
 
 PAGE = 'https://commons.wikimedia.org/wiki/File:Fixture.mp3'
@@ -72,6 +73,60 @@ def discovery():
     print('PASS: bounded identifier discovery, deduplication, CC0/origin filtering, no audio downloads, empty/error distinction and invalid inputs')
     if '--unit-only' not in sys.argv:
         discovery_route(manifest, good)
+
+
+def spotdl_online():
+    track = 'https://open.spotify.com/track/Fixture123'
+    code = 'USABC2300001'
+    manifest = dict(source='spotdl', tracks=[
+        dict(url=track, name=name, artists=['Artist'], album_name='Album',
+             isrcs=[code], duration=1, list_position=position)
+        for position, name in enumerate(('First', 'Repeat'), 1)])
+    with patch.object(commons, '_open', return_value=io.BytesIO(b'{"batchcomplete":true}')) as fetch:
+        assert commons.discover(manifest) == dict(candidates=[], recordings=1, limited=False)
+        assert parse_qs(urlsplit(fetch.call_args.args[0]).query)['gsrsearch'] == ['"USABC2300001"']
+    for row_data in (dict(manifest['tracks'][0], isrcs=[]),
+                     dict(manifest['tracks'][0], url='https://invalid.example/track/Fixture'),
+                     dict(manifest['tracks'][0], isrcs=['INVALID'])):
+        with patch.object(commons, '_open', side_effect=AssertionError('Network forbidden')):
+            try:
+                commons.discover(dict(source='spotdl', tracks=[row_data]))
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('Invalid discovery manifest accepted')
+    ffmpeg = shutil.which('ffmpeg')
+    assert ffmpeg
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        job = app.LOCAL_EXPORT_JOB
+        payload = dict(commons_urls=[PAGE], url=URL, catalog_url='spotdl-manifest:'+'a'*64, format='flac')
+        for label, source_code, expected in (('valid', code, 'done'),
+                                             ('wrong', 'USABC2300002', 'error'),
+                                             ('url-only', None, 'error')):
+            source = root / (label + '.mp3')
+            fixture(source, ffmpeg, isrc=source_code)
+            tags = ID3(source)
+            tags.add(WOAS(url=track))
+            tags.save(source)
+            audio = source.read_bytes()
+            folder = root / label
+            folder.mkdir()
+            app.exports[job] = dict(status='running', format='flac', folder=str(folder), total=1,
+                                    completed=0, errors=[], current='Acquiring Commons audio')
+            with patch.object(app, 'catalog_manifest_for_selection', return_value=manifest), patch.object(commons, '_open', side_effect=transport(response(audio), audio)):
+                app.run_catalog_online_export(payload, folder, 'flac', ffmpeg)
+            assert app.exports[job]['status'] == expected, app.exports[job]
+            if expected == 'done':
+                outputs = sorted(folder.glob('*.flac'))
+                assert [p.name for p in outputs] == ['001 - First.flac', '002 - Repeat.flac']
+                assert [File(p).tags['SPOTIFY_URL'][0] for p in outputs] == [track, track]
+                assert [File(p).tags['title'][0] for p in outputs] == ['First', 'Repeat']
+                assert json.loads((folder / 'sources.json').read_text())['sources'][0]['sha256'] == hashlib.sha256(audio).hexdigest()
+            else:
+                assert not list(folder.iterdir())
+            assert source.read_bytes() == audio
+    print('PASS: spotDL ISRC-only discovery, authorized CC0 acquisition and ordered repeated audio, conflicting or missing ISRC refusal (mocked transport)')
 
 
 def discovery_route(manifest, page):
@@ -229,3 +284,4 @@ if __name__ == '__main__':
     else:
         discovery()
         main()
+        spotdl_online()

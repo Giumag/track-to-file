@@ -171,3 +171,63 @@ jobs:
             ${{ runner.temp }}/ttf-windows-stderr.log
           if-no-files-found: warn
           retention-days: 7
+  desktop-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, arch: arm64, runner_arch: ARM64}
+          - {os: macos-15-intel, arch: x64, runner_arch: X64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install worker dependencies
+        run: |
+          python -m pip install -r requirements-ci.txt
+          python -m pip check
+      - name: Verified Electron macOS window smoke
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.runner_arch }}
+          ELECTRON_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+          asset="electron-v45.6.1-darwin-$ELECTRON_ARCH.zip"
+          base=https://github.com/electron/electron/releases/download/v45.6.1
+          runtime="$RUNNER_TEMP/ttf-electron"
+          mkdir -p "$runtime"
+          cd "$runtime"
+          curl --fail --location --retry 2 -O "$base/$asset"
+          curl --fail --location --retry 2 -O "$base/SHASUMS256.txt"
+          awk -v asset="$asset" '
+            { sub(/\r$/, "") }
+            $2 == asset || $2 == "*" asset {
+              count++
+              if (NF != 2 || length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/) exit 1
+              print $1 "  " asset
+            }
+            END { if (count != 1) exit 1 }
+          ' SHASUMS256.txt | shasum -a 256 -c -
+          ditto -x -k "$asset" "$runtime"
+          cd "$GITHUB_WORKSPACE"
+          export TTF_PYTHON="$(command -v python)"
+          export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-macos.png"
+          "$runtime/Electron.app/Contents/MacOS/Electron" desktop/main.cjs --smoke 2>&1 | tee "$RUNNER_TEMP/ttf-macos-smoke.log"
+          grep -Fx 'PASS: real Electron window, worker EOF and temporary cleanup on window close' "$RUNNER_TEMP/ttf-macos-smoke.log"
+          test -s "$TTF_SMOKE_SCREENSHOT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: desktop-smoke-macos-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ttf-electron-macos.png
+            ${{ runner.temp }}/ttf-macos-smoke.log
+          if-no-files-found: warn
+          retention-days: 7

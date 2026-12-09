@@ -24,7 +24,7 @@ Launch with `electron desktop/main.cjs --local-export`. Use File → Convert loc
 
 ## Native desktop acceptance
 
-CI #26 on Linux passed the local menu smoke, including source hashes and retained outputs. The Windows x64 CI job now attempts the existing real-window smoke with the same versioned Electron archive and checksum validation; it does not exercise OS dialog interaction or packaging. A hosted runner may lack a usable interactive desktop; record failure rather than disabling the sandbox or claiming a pass.
+CI #26 on Linux passed the local menu smoke, including source hashes and retained outputs. CI #29 passed the Windows x64 real-window smoke, including a verified archive checksum, non-empty screenshot and worker shutdown. The macOS job now attempts the same real-window smoke on native ARM64 (macos-15) and x64 (macos-15-intel) runners, with separate verified archives and screenshot/log artifacts. Neither job exercises actual OS dialog interaction or packaging. A hosted runner may lack a usable interactive desktop; record failure rather than disabling the sandbox or claiming a pass.
 
 For manual dialog validation on each native OS, use a verified Electron binary, Python and FFmpeg as described above, and a disposable folder outside the app profile. Generate a synthetic input (or use your own authorized file):
 

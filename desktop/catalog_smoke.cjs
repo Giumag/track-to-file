@@ -198,6 +198,39 @@ module.exports = function catalogSmoke(root) {
     console.log('PASS: real Electron explicit MP3 tag refresh with no new output copies (fixture catalog and dialogs)');
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);
+    approvals.push(1);
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      const until = async predicate => {
+        for (let i=0; i<500; i++) {
+          if (predicate()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw Error('Artist smoke timed out: ' + get('catalogTracksStatus').textContent + ' ' + get('catalogExportStatus').textContent);
+      };
+      get('spotifyUrl').value = 'https://open.spotify.com/artist/ABC123';
+      get('spotifyUrl').dispatchEvent(new Event('input'));
+      get('startBtn').click();
+      await until(() => get('catalogTracksBtn').textContent.includes('List releases') && !get('catalogTracks').classList.contains('hidden'));
+      get('catalogTracksBtn').click();
+      await until(() => get('catalogTrackList').querySelector('button'));
+      if (!get('catalogExport').classList.contains('hidden')) throw Error('Artist has no selected edition');
+      get('catalogTrackList').querySelector('button').click();
+      await until(() => !get('catalogExport').classList.contains('hidden'));
+      if (get('catalogTrackList').children.length !== 2) throw Error('Wrong artist edition manifest');
+      get('catalogExportFormat').value = 'flac';
+      get('catalogExportFormat').dispatchEvent(new Event('change'));
+      get('catalogExportBtn').click();
+      await until(() => !get('catalogExportBtn').disabled && get('catalogExportStatus').textContent.includes('Done'));
+    })()`);
+    const artist = await request();
+    assert.equal(artist.status, 'done');
+    assert.equal(artist.completed, 2);
+    assert.equal(artist.format, 'flac');
+    assert.equal((await evaluate("window.trackToFileLocal.library()")).entries.length, 2);
+    assert.equal(approvals.length, 0);
+    assert.equal(hash(), original);
+    console.log('PASS: real Electron artist release selection and two ordered FLAC outputs (fixture catalog and dialogs)');
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');
   }};
 };

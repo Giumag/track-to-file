@@ -19,6 +19,7 @@ import musicbrainz_preview as mb
 from test_m2_catalog_manifest import ID, REC, release
 
 URL = 'https://open.spotify.com/album/ABC123'
+ARTIST_URL = 'https://open.spotify.com/artist/ABC123'
 MEDIA = 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Fixture.mp3'
 
 
@@ -35,13 +36,20 @@ def main():
     audio = source.read_bytes()
     recording = {**REC, 'length': 1000}
     catalog = release()
+    catalog['artist-credit'][0]['artist'] = {'id': ID}
     for medium in catalog['media']:
         medium['tracks'][0]['recording'] = recording
 
     def catalog_json(path, *, wait=False):
         if path.startswith('url?'):
-            assert parse_qs(urlsplit(path).query)['resource'] == [URL]
+            resource = parse_qs(urlsplit(path).query)['resource']
+            if resource == [ARTIST_URL]:
+                return {'resource': ARTIST_URL, 'relations': [{'target-type': 'artist', 'artist': {'id': ID, 'name': 'Artist'}}]}
+            assert resource == [URL]
             return {'resource': URL, 'relations': [{'target-type': 'release', 'release': {'id': ID, 'title': 'Album'}}]}
+        if path.startswith('release?'):
+            assert parse_qs(urlsplit(path).query)['artist'] == [ID]
+            return {'release-count': 1, 'release-offset': 0, 'releases': [catalog]}
         assert path.startswith('release/' + ID + '?')
         if (root / 'updated-metadata').exists():
             catalog['date'] = '2025-01-02'

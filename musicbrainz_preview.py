@@ -137,9 +137,56 @@ def _row(track, recording, disc, position, album, index):
             "duration": length / 1000 if length is not None else None, "isrcs": sorted(set(isrcs))}
 
 
-def catalog_manifest(preview):
+def artist_id(preview):
+    match = re.fullmatch(r"https://musicbrainz\.org/artist/(" + MBID.pattern + r")", preview.get("catalog_url", ""))
+    if not match or preview.get("source") != "musicbrainz" or preview.get("type") != "artist":
+        raise CatalogError("Invalid artist preview.")
+    return match[1]
+
+
+def artist_credit_contains(entity, mbid):
+    credits = entity.get("artist-credit")
+    return isinstance(credits, list) and any(
+        isinstance(c, dict) and isinstance(c.get("artist"), dict) and c["artist"].get("id") == mbid
+        for c in credits)
+
+
+def artist_releases(preview, offset=0):
+    """Browse exact credited editions, one bounded page at a time."""
+    mbid = artist_id(preview)
+    if type(offset) is not int or not 0 <= offset <= 10000:
+        raise CatalogError("Invalid release page.")
+    data = _catalog_json("release?" + urlencode({"artist": mbid, "inc": "artist-credits", "limit": 25,
+                                                 "offset": offset, "fmt": "json"}), wait=True)
+    count, releases = data.get("release-count"), data.get("releases")
+    if (type(count) is not int or count < 0 or data.get("release-offset") != offset or
+            not isinstance(releases, list) or len(releases) != min(25, max(0, count - offset))):
+        raise CatalogError("Incomplete artist release page.")
+    rows = []
+    seen = set()
+    for release in releases:
+        if not isinstance(release, dict) or not artist_credit_contains(release, mbid):
+            raise CatalogError("Release artist mismatch.")
+        identifier = _id(release.get("id"))
+        if identifier in seen:
+            raise CatalogError("Duplicate release identifier.")
+        seen.add(identifier)
+        rows.append({"catalog_url": f"https://musicbrainz.org/release/{identifier}", "title": _text(release.get("title")),
+                     "date": str(release.get("date") or "")[:10], "country": str(release.get("country") or "")[:10],
+                     "disambiguation": str(release.get("disambiguation") or "")[:500]})
+    next_offset = offset + len(rows)
+    return {"catalog_url": preview["catalog_url"], "releases": rows, "release_count": count, "offset": offset,
+            "next_offset": next_offset if next_offset < count and next_offset <= 10000 else None}
+
+
+def catalog_manifest(preview, release_url=None):
     """Resolve an already validated preview to ordered metadata, never to audio URLs."""
     kind = preview.get("type")
+    credited_artist = None
+    if kind == "artist" and release_url is not None:
+        credited_artist = artist_id(preview)
+        preview = {**preview, "type": "album", "catalog_url": release_url, "canonical_url": release_url}
+        kind = "album"
     target = {"track": "recording", "album": "release"}.get(kind)
     if not target:
         raise CatalogError("Track lists require an exact track or album link.")
@@ -151,6 +198,8 @@ def catalog_manifest(preview):
     data = _catalog_json(target + "/" + mbid + "?" + urlencode({"inc": inc, "fmt": "json"}), wait=True)
     if data.get("id") != mbid:
         raise CatalogError("Catalog identifier mismatch.")
+    if credited_artist and not artist_credit_contains(data, credited_artist):
+        raise CatalogError("Release artist mismatch.")
     if kind == "track":
         rows = [_row(data, data, None, None, None, 1)]
     else:

@@ -2871,9 +2871,17 @@ def api_preview():
                 raise CatalogError(str(exc)) from exc
             return jsonify({**result, "catalog_url": manifest["catalog_url"]})
         if DESKTOP_PREVIEW_CATALOG and payload.get("manifest") is True:
-            from musicbrainz_preview import catalog_manifest
+            from musicbrainz_preview import CatalogError, artist_releases, catalog_manifest
 
-            return jsonify(catalog_manifest(fetch_spotify_preview(spotify_url)))
+            preview = fetch_spotify_preview(spotify_url)
+            if preview.get("type") == "artist":
+                selected = payload.get("catalog_url")
+                if selected is None:
+                    return jsonify(artist_releases(preview, payload.get("offset", 0)))
+                if not isinstance(selected, str):
+                    raise CatalogError("Invalid release selection.")
+                return jsonify(catalog_manifest(preview, selected))
+            return jsonify(catalog_manifest(preview))
         if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
             return jsonify(fetch_spotify_preview(spotify_url, refresh=payload.get("refresh") is True))
         return jsonify(fetch_spotify_preview(spotify_url))
@@ -3381,6 +3389,8 @@ def catalog_manifest_for_selection(payload):
     if not isinstance(url, str) or not isinstance(expected, str) or not validate_spotify_input(url)[0]:
         raise ValueError("Invalid catalog selection.")
     preview = fetch_spotify_preview(url)
+    if preview.get("type") == "artist":
+        return catalog_manifest(preview, expected)
     if preview.get("catalog_url") != expected:
         raise ValueError("Catalog selection changed; refresh the track list.")
     return catalog_manifest(preview)

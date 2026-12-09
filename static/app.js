@@ -340,11 +340,15 @@ function setPreview(data, sourceUrl) {
   previewCard.classList.remove('hidden');
   previewCard.classList.toggle('no-cover', !data.thumbnail);
   resetCatalogTracks();
-  if (previewCatalog && ['track', 'album'].includes(data.type)) $('catalogTracks').classList.remove('hidden');
+  if (previewCatalog && ['track', 'album', 'artist'].includes(data.type)) {
+    $('catalogTracks').classList.remove('hidden');
+    $('catalogTracksBtn').textContent = data.type === 'artist' ? 'Elenca pubblicazioni / List releases' : 'Elenca tracce / List tracks';
+  }
   renderLayoutPreview();
 }
 
 let catalogTracksController;
+let selectedCatalogUrl;
 let commonsDiscoverController;
 function resetCommonsDiscovery() {
   commonsDiscoverController?.abort();
@@ -356,6 +360,7 @@ function resetCommonsDiscovery() {
 function resetCatalogTracks() {
   if (!previewCatalog) return;
   catalogTracksController?.abort();
+  selectedCatalogUrl = null;
   $('catalogExport').classList.add('hidden');
   $('catalogRefreshTags').checked = false;
   $('catalogExportStatus').textContent = '';
@@ -367,10 +372,12 @@ function resetCatalogTracks() {
   $('catalogTracksBtn').disabled = false;
 }
 
-if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => {
+async function loadCatalogTracks(releaseUrl = null, offset = 0) {
   const preview = currentPreview;
   const url = urlInput.value.trim();
   if (!preview || currentPreviewUrl !== url) return;
+  catalogTracksController?.abort();
+  selectedCatalogUrl = null;
   const controller = new AbortController();
   catalogTracksController = controller;
   $('catalogTracksBtn').disabled = true;
@@ -383,43 +390,71 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
   $('catalogTracksStatus').textContent = 'Caricamento… / Loading…';
   try {
     const response = await fetch('/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({url, manifest: true}), signal: controller.signal});
+      body: JSON.stringify({url, manifest: true, ...(releaseUrl ? {catalog_url: releaseUrl} : {offset})}), signal: controller.signal});
     const data = await response.json();
     if (controller.signal.aborted || currentPreview !== preview || urlInput.value.trim() !== url) return;
     if (!response.ok) throw Error(data.error || 'Catalog unavailable');
-    if (data.catalog_url !== preview.catalog_url) throw Error('Catalog changed; refresh preview');
+    if (data.catalog_url !== (releaseUrl || preview.catalog_url)) throw Error('Catalog changed; refresh preview');
+    if (preview.type === 'artist' && !releaseUrl) {
+      for (const release of data.releases) {
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'input-action';
+        button.textContent = [release.title, release.date, release.country, release.disambiguation].filter(Boolean).join(' · ');
+        button.addEventListener('click', () => loadCatalogTracks(release.catalog_url));
+        li.append(button);
+        $('catalogTrackList').append(li);
+      }
+      for (const [label, page] of [['Precedente / Previous', offset > 0 ? Math.max(0, offset - 25) : null], ['Successiva / Next', data.next_offset]]) {
+        if (page === null) continue;
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click', () => loadCatalogTracks(null, page));
+        li.append(button);
+        $('catalogTrackList').append(li);
+      }
+      $('catalogTracksStatus').textContent = `${data.release_count} · MusicBrainz · Pubblicazioni / Releases`;
+      return;
+    }
+    selectedCatalogUrl = data.catalog_url;
     for (const track of data.tracks) {
       const li = document.createElement('li');
       const number = track.disc_number ? `${track.disc_number}-${track.track_number} · ` : '';
       li.textContent = number + track.name + (track.artists.length ? ' — ' + track.artists.join(', ') : '');
       $('catalogTrackList').append(li);
     }
-    $('catalogTracksStatus').textContent = `${data.track_count} · MusicBrainz · Solo metadati / Metadata only`;
+    $('catalogTracksStatus').textContent = `${releaseUrl ? data.title + " · " : ""}${data.track_count} · MusicBrainz · Solo metadati / Metadata only`;
     if (window.trackToFileLocal?.convertCatalog) $('catalogExport').classList.remove('hidden');
   } catch (error) {
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksStatus').textContent = 'Elenco non disponibile / List unavailable: ' + error.message;
   } finally {
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksBtn').disabled = false;
   }
-});
+}
+if (previewCatalog) $('catalogTracksBtn').addEventListener('click', () => loadCatalogTracks());
 
 if (previewCatalog) $('commonsDiscoverBtn').addEventListener('click', async () => {
   const preview = currentPreview;
   const url = urlInput.value.trim();
   if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  const catalogUrl = selectedCatalogUrl;
+  if (!catalogUrl) return;
   resetCommonsDiscovery();
   const controller = new AbortController();
   commonsDiscoverController = controller;
-  const current = () => !controller.signal.aborted && currentPreview === preview && urlInput.value.trim() === url;
+  const current = () => !controller.signal.aborted && currentPreview === preview && selectedCatalogUrl === catalogUrl && urlInput.value.trim() === url;
   $('commonsDiscoverBtn').disabled = true;
   $('commonsDiscoverStatus').textContent = 'Ricerca… / Searching…';
   try {
     const response = await fetch('/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({url, catalog_url: preview.catalog_url, discover: true}), signal: controller.signal});
+      body: JSON.stringify({url, catalog_url: catalogUrl, discover: true}), signal: controller.signal});
     const data = await response.json();
     if (!current()) return;
     if (!response.ok) throw Error(data.error || 'Search unavailable');
-    if (data.catalog_url !== preview.catalog_url) throw Error('Catalog changed; refresh preview');
+    if (data.catalog_url !== catalogUrl) throw Error('Catalog changed; refresh preview');
     for (const candidate of data.candidates) {
       const li = document.createElement('li');
       const label = document.createElement('span');
@@ -452,6 +487,8 @@ async function exportCatalog(online = false) {
   const preview = currentPreview;
   const url = urlInput.value.trim();
   if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  const catalogUrl = selectedCatalogUrl;
+  if (!catalogUrl) return;
   const sources = online ? $('commonsSources').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : null;
   if (online && (!sources.length || sources.length > 20)) {
     $('catalogExportStatus').textContent = 'Inserisci 1–20 link Commons / Enter 1–20 Commons links';
@@ -467,11 +504,11 @@ async function exportCatalog(online = false) {
     const layout = $('catalogLayout').value;
     const reuse = $('catalogReuse').checked;
     const refresh = format === 'mp3' && reuse && $('catalogRefreshTags').checked;
-    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources, quality, layout, reuse, refresh) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url, quality, layout, reuse, refresh));
-    if (currentPreview === preview && currentPreviewUrl === url)
+    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, catalogUrl, sources, quality, layout, reuse, refresh) : window.trackToFileLocal.convertCatalog(format, url, catalogUrl, quality, layout, reuse, refresh));
+    if (currentPreview === preview && selectedCatalogUrl === catalogUrl && currentPreviewUrl === url)
       $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
   } catch (error) {
-    if (currentPreview === preview) $('catalogExportStatus').textContent = 'Errore / Error: ' + error.message;
+    if (currentPreview === preview && selectedCatalogUrl === catalogUrl) $('catalogExportStatus').textContent = 'Errore / Error: ' + error.message;
   } finally { buttons.forEach(button => button.disabled = false); void refreshExportLibrary(); }
 }
 async function refreshExportLibrary() {

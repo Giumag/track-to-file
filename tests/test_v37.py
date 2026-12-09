@@ -140,9 +140,10 @@ with tempfile.TemporaryDirectory(prefix='v37-') as td:
         def start(self):self.target(*self.args)
     with patch.object(app.request,'get_json',return_value={'format':'wav','file':'../Other.mp3'}):
         assert app.api_export(jid)[1]==404
-    with patch.object(app.request,'get_json',return_value={'format':'wav','file':source.name}),patch.object(app.threading,'Thread',ImmediateThread):
+    with patch.object(app.request,'get_json',return_value={'format':'wav','file':source.name}),patch.object(app,'threading',types.SimpleNamespace(Thread=ImmediateThread)):
         assert app.api_export(jid)[0][0]['ok']
-    status=app.api_export_status(jid)[0][0]; assert status['status']=='done' and status['completed']==1 and Path(status['folder'],source.with_suffix('.wav').name).exists()
+    # Replace only the app module reference: Windows subprocess uses real threading.Thread.
+    status=app.api_export_status(jid)[0][0]; assert status['status']=='done' and status['completed']==1 and Path(status['folder'],source.with_suffix('.wav').name).exists(), status
     assert hashlib.sha256(source.read_bytes()).hexdigest()==original
     print('PASS: export API selection rejects traversal; real export worker and status succeed')
     # Metadata refresh preserves source identity and audio duration without a downloader.

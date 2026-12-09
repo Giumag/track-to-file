@@ -463,7 +463,8 @@ async function exportCatalog(online = false) {
     const format = $('catalogExportFormat').value;
     const quality = format === 'mp3' ? $('catalogBitrate').value : 'auto';
     const layout = $('catalogLayout').value;
-    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources, quality, layout) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url, quality, layout));
+    const reuse = $('catalogReuse').checked;
+    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources, quality, layout, reuse) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url, quality, layout, reuse));
     if (currentPreview === preview && currentPreviewUrl === url)
       $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
   } catch (error) {

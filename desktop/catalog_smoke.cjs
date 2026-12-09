@@ -11,14 +11,14 @@ module.exports = function catalogSmoke(root) {
   fs.mkdirSync(output);
   const hash = () => createHash('sha256').update(fs.readFileSync(source)).digest('hex');
   const original = hash();
-  let approvals = [1, 0, 1, 0, 1], error, questions = 0;
+  let approvals = [1, 0, 1, 0, 1, 1], error, questions = 0;
   const dialogs = {
     async showOpenDialog(_win, options) {
       return {canceled: false, filePaths: [options.filters ? source : output]};
     },
     async showMessageBox(_win, options) {
       if (options.type === 'question') {
-        if (++questions > 3) assert.ok(options.detail.includes(PAGE));
+        if (++questions > 3 && questions < 6) assert.ok(options.detail.includes(PAGE));
         assert.ok(approvals.length, 'Unexpected rights prompt');
         return {response: approvals.shift()};
       }
@@ -67,6 +67,7 @@ module.exports = function catalogSmoke(root) {
       get('catalogBitrate').value = '192k';
       if (get('catalogLayout').options.length !== 6) throw Error('Missing layout choices');
       get('catalogLayout').value = 'content_artist_album';
+      get('catalogReuse').checked = false;
       get('commonsDiscoverBtn').click();
       await until(() => get('commonsCandidates').children.length === 1);
       if (get('commonsSources').value) throw Error('Discovery selected a source automatically');
@@ -103,6 +104,20 @@ module.exports = function catalogSmoke(root) {
         }
       } else assert.equal(fs.readdirSync(output).length, button === 'catalogExportBtn' ? 1 : 2);
     }
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      get('catalogReuse').checked = true;
+      get('catalogExportBtn').click();
+      for (let i=0; i<500; i++) {
+        if (!get('catalogExportBtn').disabled && get('catalogExportStatus').textContent.includes('Done')) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      throw Error('Reuse smoke timed out');
+    })()`);
+    const reused = await request();
+    assert.equal(reused.status, 'done');
+    assert.equal(reused.reused, 2);
+    assert.equal(fs.readdirSync(path.join(reused.folder, 'Various Artists', 'Album')).filter(n => n.endsWith('.mp3')).length, 4);
     assert.equal(approvals.length, 0);
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);

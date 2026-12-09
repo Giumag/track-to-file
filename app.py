@@ -556,7 +556,7 @@ def update_index_files(plan: dict[str, Any], files: list[Path]) -> None:
         _update_index_files_locked(plan, files)
 
 
-def _update_index_files_locked(plan: dict[str, Any], files: list[Path]) -> None:
+def _update_index_files_locked(plan: dict[str, Any], files: list[Path], receipts=None) -> None:
     index = _read_index_unlocked()
     key = str(plan["index_key"])
     entry = dict(index.get(key) or plan.get("entry") or {})
@@ -568,6 +568,11 @@ def _update_index_files_locked(plan: dict[str, Any], files: list[Path]) -> None:
         except (OSError, ValueError):
             continue
     entry["files"] = sorted(set(relative_files), key=str.casefold)
+    if receipts is not None:
+        previous = entry.get("export_receipts", {})
+        previous = previous if isinstance(previous, dict) else {}
+        entry["export_receipts"] = {key: value for key, value in {**previous, **receipts}.items()
+                                    if isinstance(value, dict) and value.get("path") in entry["files"]}
     entry["last_used"] = now_ts()
     index[key] = entry
     _write_index_unlocked(index)
@@ -3099,9 +3104,41 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
             if row.get("state") == "ready" and row.get("file_path") in by_path}
 
 
+def export_digest(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def export_receipt_key(plan, relative, source_hash, fmt, bitrate, metadata):
+    identity = [plan["catalog_url"], plan["export_slots"][relative], source_hash, fmt, bitrate, metadata]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def reusable_export(plan, key, folder, target):
+    entry = plan["entry"]
+    receipts = entry.get("export_receipts", {})
+    receipt = receipts.get(key) if isinstance(receipts, dict) else None
+    if not isinstance(receipt, dict):
+        return None
+    relative = receipt.get("path")
+    if not isinstance(relative, str) or relative not in entry.get("files", []) or Path(relative).is_absolute():
+        return None
+    candidate = plan["destination_root"] / relative
+    try:
+        if (candidate == target or candidate.parent != target.parent or candidate.resolve() != candidate
+                or not path_is_within(candidate, folder) or not candidate.is_file()
+                or candidate.suffix.lower() != target.suffix.lower()):
+            return None
+        if export_digest(candidate) == receipt.get("sha256"):
+            return candidate
+    except OSError:
+        pass
+    return None
+
+
 def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto", metadata=None, index_plan=None):
     canceled = False
-    published = []
+    published, receipts = [], {}
     try:
         for relative, path in files.items():
             with exports_lock:
@@ -3113,6 +3150,17 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                 target = (folder / relative).with_suffix("." + fmt)
                 if not path_is_within(target, folder) or (index_plan is not None and (target.parent.resolve() != target.parent or any(path_is_within(target, p) for p in (BASE_DIR, DATA_ROOT)))):
                     raise ValueError("Percorso di esportazione non valido")
+                key = source_hash = None
+                if index_plan is not None and "export_slots" in index_plan:
+                    source_hash = export_digest(path)
+                    key = export_receipt_key(index_plan, relative, source_hash, fmt, bitrate, metadata[relative])
+                    existing = reusable_export(index_plan, key, folder, target) if index_plan.get("reuse") else None
+                    if existing is not None:
+                        published.append(existing)
+                        with exports_lock:
+                            exports[job_id]["completed"] += 1
+                            exports[job_id]["reused"] = exports[job_id].get("reused", 0) + 1
+                        continue
                 if metadata is not None:
                     export_audio(path, target, fmt, ffmpeg, bitrate, metadata=metadata[relative])
                 elif fmt == "mp3":
@@ -3122,6 +3170,9 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                 published.append(target)
                 with exports_lock:
                     exports[job_id]["completed"] += 1
+                if key is not None and export_digest(path) == source_hash:
+                    receipts[key] = {"path": target.relative_to(index_plan["destination_root"]).as_posix(),
+                                     "sha256": export_digest(target)}
             except Exception as exc:
                 with exports_lock:
                     exports[job_id]["errors"].append(f"{path.name}: {exc}")
@@ -3133,7 +3184,7 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                     current = _read_index_unlocked().get(index_plan["index_key"], {})
                     previous = [root / p for p in current.get("files", []) if isinstance(p, str) and not Path(p).is_absolute()
                                 and Path(p).suffix.lower() == "." + fmt and path_is_within(root / p, root) and (root / p).is_file()]
-                    _update_index_files_locked(index_plan, previous + published)
+                    _update_index_files_locked(index_plan, previous + published, receipts)
             except (OSError, RuntimeError) as exc:
                 with exports_lock:
                     exports[job_id]["errors"].append(f"Index update: {exc}")
@@ -3347,6 +3398,8 @@ def catalog_layout_plan(payload, destination, files, metadata, manifest):
         used.add(name.casefold())
         relative = (directory / name).relative_to(folder).as_posix()
         names[relative], tags[relative] = source, row
+    plan.update(catalog_url=manifest["catalog_url"], export_slots=dict(zip(names, files, strict=True)),
+                reuse=payload.get("reuse", False))
     return folder, names, tags, plan
 
 
@@ -3394,6 +3447,8 @@ def api_local_export():
         payload = request.get_json(silent=True)
         metadata = None
         plan = None
+        if isinstance(payload, dict) and "reuse" in payload and (type(payload["reuse"]) is not bool or "layout" not in payload):
+            raise ValueError("Invalid reuse option.")
         if isinstance(payload, dict) and "layout" in payload and (not isinstance(payload["layout"], str) or payload["layout"] not in OUTPUT_LAYOUTS or not DESKTOP_PREVIEW_CATALOG or "catalog_url" not in payload):
             raise ValueError("Invalid catalog output layout.")
         online = isinstance(payload, dict) and "commons_urls" in payload
@@ -3429,7 +3484,7 @@ def api_local_export():
                 folder.mkdir(exist_ok=False)
         except (OSError, ValueError, RuntimeError) as exc:
             return jsonify({"error": str(exc)}), 400
-        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, errors=[], current="Acquiring Commons audio" if online else "")
+        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, reused=0, errors=[], current="Acquiring Commons audio" if online else "")
         target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
         threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata, "index_plan": plan}, daemon=True).start()
     return jsonify({"ok": True})

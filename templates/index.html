@@ -87,7 +87,8 @@
             <option value="artist_album">Artista / Album · Artist / Album</option>
             <option value="content_artist_album">Contenuto / Artista / Album · Content / Artist / Album</option>
           </select>
-          <small>I file esistenti non vengono sovrascritti. / Existing files are never overwritten.</small>
+          <label><input id="catalogReuse" type="checkbox" checked> Riutilizza esportazioni verificate / Reuse verified exports</label>
+          <small>Ripeti l'esportazione con le stesse sorgenti per recuperare le uscite mancanti. I file esistenti non vengono sovrascritti. / Repeat with the same sources to recover missing outputs. Existing files are never overwritten.</small>
           <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
           <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
           <details>

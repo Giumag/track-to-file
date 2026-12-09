@@ -11,14 +11,15 @@ module.exports = function catalogSmoke(root) {
   fs.mkdirSync(output);
   const hash = () => createHash('sha256').update(fs.readFileSync(source)).digest('hex');
   const original = hash();
-  let approvals = [1, 0, 1, 0, 1], error, questions = 0;
+  let approvals = [1, 0, 1, 0, 1, 1], error, questions = 0, picks = 0;
   const dialogs = {
     async showOpenDialog(_win, options) {
+      picks++;
       return {canceled: false, filePaths: [options.filters ? source : output]};
     },
     async showMessageBox(_win, options) {
       if (options.type === 'question') {
-        if (++questions > 3) assert.ok(options.detail.includes(PAGE));
+        if (++questions > 3 && questions < 6) assert.ok(options.detail.includes(PAGE));
         assert.ok(approvals.length, 'Unexpected rights prompt');
         return {response: approvals.shift()};
       }
@@ -67,6 +68,7 @@ module.exports = function catalogSmoke(root) {
       get('catalogBitrate').value = '192k';
       if (get('catalogLayout').options.length !== 6) throw Error('Missing layout choices');
       get('catalogLayout').value = 'content_artist_album';
+      get('catalogReuse').checked = false;
       get('commonsDiscoverBtn').click();
       await until(() => get('commonsCandidates').children.length === 1);
       if (get('commonsSources').value) throw Error('Discovery selected a source automatically');
@@ -103,7 +105,42 @@ module.exports = function catalogSmoke(root) {
         }
       } else assert.equal(fs.readdirSync(output).length, button === 'catalogExportBtn' ? 1 : 2);
     }
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      get('catalogReuse').checked = true;
+      get('catalogExportBtn').click();
+      for (let i=0; i<500; i++) {
+        if (!get('catalogExportBtn').disabled && get('catalogExportStatus').textContent.includes('Done')) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      throw Error('Reuse smoke timed out');
+    })()`);
+    const reused = await request();
+    assert.equal(reused.status, 'done');
+    assert.equal(reused.reused, 2);
+    assert.equal(fs.readdirSync(path.join(reused.folder, 'Various Artists', 'Album')).filter(n => n.endsWith('.mp3')).length, 4);
     assert.equal(approvals.length, 0);
+    const library = await evaluate("window.trackToFileLocal.library()");
+    assert.equal(library.entries.length, 1);
+    assert.equal(library.entries[0].available, 4);
+    assert.equal(library.canRetry, false);
+    assert.equal(await evaluate("fetch('/api/local-export/library').then(r=>r.status)"), 403);
+    assert.equal(await evaluate("window.trackToFileLocal.openExportFolder('/etc').then(()=>false,()=>true)"), true);
+    assert.equal(await evaluate("window.trackToFileLocal.retryCatalog()"), 'unavailable');
+    fs.writeFileSync(path.join(root, 'fail-next-download'), '');
+    approvals.push(1, 0, 1);
+    await evaluate("window.trackToFileLocal.convertCatalogOnline('mp3','https://open.spotify.com/album/ABC123','https://musicbrainz.org/release/12345678-1234-1234-1234-123456789abc',[" + JSON.stringify(PAGE) + "],'192k','content_artist_album',true)");
+    assert.equal((await request()).status, 'error');
+    assert.equal((await evaluate("window.trackToFileLocal.library()")).canRetry, true);
+    const beforeRetry = picks;
+    assert.equal(await evaluate("window.trackToFileLocal.retryCatalog()"), 'canceled');
+    assert.equal((await evaluate("window.trackToFileLocal.library()")).canRetry, true);
+    assert.equal(await evaluate("window.trackToFileLocal.retryCatalog()"), 'done');
+    assert.equal((await request()).reused, 2);
+    assert.equal(picks, beforeRetry);
+    assert.equal((await evaluate("window.trackToFileLocal.library()")).canRetry, false);
+    assert.equal(approvals.length, 0);
+    console.log('PASS: parent-only indexed library, unknown folder rejected and confirmed retry without new file or destination dialogs');
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');

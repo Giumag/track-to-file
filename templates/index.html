@@ -87,7 +87,8 @@
             <option value="artist_album">Artista / Album · Artist / Album</option>
             <option value="content_artist_album">Contenuto / Artista / Album · Content / Artist / Album</option>
           </select>
-          <small>I file esistenti non vengono sovrascritti. / Existing files are never overwritten.</small>
+          <label><input id="catalogReuse" type="checkbox" checked> Riutilizza esportazioni verificate / Reuse verified exports</label>
+          <small>Ripeti l'esportazione con le stesse sorgenti per recuperare le uscite mancanti. I file esistenti non vengono sovrascritti. / Repeat with the same sources to recover missing outputs. Existing files are never overwritten.</small>
           <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
           <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
           <details>
@@ -161,6 +162,16 @@
       <button id="localConvertBtn" class="primary" type="button">Scegli file / Choose files</button>
       <p id="localConvertStatus" role="status" aria-live="polite"></p>
       <small>La conversione non recupera la qualità persa. / Conversion does not restore lost quality.</small>
+    </section>
+    {% endif %}
+
+    {% if preview_catalog %}
+    <section class="card composer" aria-labelledby="exportLibraryHeading">
+      <h2 id="exportLibraryHeading">Esportazioni catalogo / Catalog exports</h2>
+      <button id="refreshExportLibrary" class="input-action" type="button">Aggiorna / Refresh</button>
+      <button id="retryCatalogJob" class="input-action" type="button" disabled>Riprova ultimo job / Retry last job</button>
+      <p id="exportLibraryStatus" role="status" aria-live="polite"></p>
+      <ul id="exportLibraryList"></ul>
     </section>
     {% endif %}
 

@@ -250,7 +250,7 @@ def desktop_worker_contract(app, root, source, good, requests):
         before = len(requests)
         output = download()
         assert output.parent == destination.resolve() and output.is_file(), output
-        assert requests[before:] and set(requests[before:]) == {'/tone.wav'}, requests
+        assert requests[before:] and set(requests[before:]) == {'/' + source.name}, requests
         tags = ID3(output)
         assert tags['TIT2'].text[0] == 'Fixture tone' and tags['WOAS'].url == url
         assert tags['TSRC'].text[0] == 'USABC2500001'
@@ -267,11 +267,12 @@ def desktop_worker_contract(app, root, source, good, requests):
 
 
 def audio_contract():
-    """Use the original matcher and actual spotDL/yt-dlp/FFmpeg on a loopback WAV."""
+    """Use actual spotDL/yt-dlp/FFmpeg on controlled WAV or Opus/WebM audio."""
     import hashlib
     import math
     import shutil
     import struct
+    import subprocess
     import threading
     import wave
     from functools import partial
@@ -299,6 +300,11 @@ def audio_contract():
             audio.setparams((1, 2, 44100, 0, 'NONE', 'not compressed'))
             audio.writeframes(b''.join(struct.pack('<h', int(5000 * math.sin(2 * math.pi * 440 * i / 44100)))
                                        for i in range(88200)))
+        if '--webm-fixture' in sys.argv:
+            encoded = public / 'tone.webm'
+            subprocess.run([ffmpeg, '-nostdin', '-v', 'error', '-i', str(source),
+                            '-c:a', 'libopus', '-b:a', '96k', str(encoded)], check=True)
+            source = encoded
         original = hashlib.sha256(source.read_bytes()).hexdigest()
         requests = []
 
@@ -315,7 +321,7 @@ def audio_contract():
             thread.start()
             downloader = None
             try:
-                url = f'http://127.0.0.1:{server.server_port}/tone.wav'
+                url = f'http://127.0.0.1:{server.server_port}/{source.name}'
                 song = Song.from_missing_data(name='Fixture tone', artist='Fixture Artist', artists=['Fixture Artist'],
                     genres=['fixture'], album_id='FixtureAlbum', album_name='Fixture Album', album_artist='Fixture Artist',
                     album_type='album', duration=2, year=2025, date='2025-01-02', disc_number=1, disc_count=1,
@@ -340,7 +346,7 @@ def audio_contract():
                     'scan_for_songs': False, 'fetch_albums': False, 'sponsor_block': False, 'generate_lrc': False})
                 _, output = downloader.search_and_download(resolved)
                 assert output is not None and output.is_file(), downloader.errors
-                assert requests and set(requests) == {'/tone.wav'}, requests
+                assert requests and set(requests) == {'/' + source.name}, requests
                 tags = ID3(output)
                 assert tags['TIT2'].text[0] == song.name and tags['WOAS'].url == song.url
                 assert tags['TSRC'].text[0] == song.isrc
@@ -354,6 +360,7 @@ def audio_contract():
                 assert hashlib.sha256(source.read_bytes()).hexdigest() == original
                 print('PASS: original v3.7 matcher and resolved manifest -> actual spotDL/yt-dlp loopback download, FFmpeg MP3, tags, skip and source preservation')
                 desktop_worker_contract(app, root, source, good, requests)
+                print('PASS: original desktop acquisition fixture container:', source.suffix)
             finally:
                 if downloader is not None:
                     downloader.loop.close()

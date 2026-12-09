@@ -35,6 +35,7 @@ if ($ProviderCandidate) {
     $embedded = Join-Path $install 'resources/python/python.exe'
     $contract = Join-Path $install $providerContract
     if ((Get-FileHash -LiteralPath $contract).Hash -ne (Get-FileHash -LiteralPath (Join-Path $package $providerContract)).Hash) { throw 'Installed provider test mismatch' }
+    if ((Get-FileHash -LiteralPath (Join-Path $install 'resources/ffmpeg/ffprobe.exe')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $package 'resources/ffmpeg/ffprobe.exe')).Hash) { throw 'Installed ffprobe mismatch' }
     # Check every installed provider/runtime file, not just python.exe.
     $runtimeRoot = Join-Path $package 'resources/python'
     foreach ($file in (Get-ChildItem -LiteralPath $runtimeRoot -Recurse -File)) {
@@ -49,6 +50,8 @@ if ($ProviderCandidate) {
         if ($LASTEXITCODE -ne 0) { throw 'Installed provider catalog contract failed' }
         & $embedded $contract --audio-contract 2>&1 | Tee-Object -FilePath (Join-Path $BuildRoot 'installed-provider-audio-contract.log')
         if ($LASTEXITCODE -ne 0) { throw 'Installed provider audio contract failed' }
+        & $embedded $contract --audio-contract --webm-fixture 2>&1 | Tee-Object -FilePath (Join-Path $BuildRoot 'installed-provider-webm-contract.log')
+        if ($LASTEXITCODE -ne 0) { throw 'Installed provider WebM contract failed' }
         Write-Host 'PASS: installed source-built spotDL and actual audio pipeline (synthetic loopback fixture)'
     } finally { $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot" }
 }

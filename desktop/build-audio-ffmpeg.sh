@@ -82,9 +82,9 @@ build_library opus-1.6.1 --disable-extra-programs --disable-doc
 build_library lame-4.0 --disable-frontend --disable-decoder
 cd "$work/ffmpeg-9.1"
 if [[ $windows == 1 ]]; then
-    native_args=(--target-os=mingw32 --arch=x86_64)
+    native_args=(--target-os=mingw32 --arch=x86_64 --enable-ffprobe --enable-demuxer=matroska,aac)
     native_ldflags="-L$prefix/lib -static"
-    programs=(ffmpeg.exe)
+    programs=(ffmpeg.exe ffprobe.exe)
 else
     # Include the native provider's common audio containers and ffprobe.
     # This is an audio-only test candidate, not full external-provider acceptance.
@@ -98,7 +98,7 @@ fi
     --disable-everything --enable-libmp3lame --enable-libopus --enable-libvorbis \
     --enable-protocol=file,pipe --enable-indev=lavfi \
     --enable-demuxer=mp3,wav,flac,mov,ogg,aiff \
-    --enable-muxer=mp3,wav,flac,ipod,ogg,opus,aiff \
+    --enable-muxer=mp3,wav,flac,ipod,ogg,opus,aiff,webm \
     --enable-decoder=mp3,mp3float,pcm_s16le,pcm_s16be,flac,aac,opus,vorbis \
     --enable-encoder=libmp3lame,pcm_s16le,pcm_s16be,flac,aac,libopus,libvorbis \
     --enable-parser=mpegaudio,aac,flac,opus,vorbis \
@@ -127,7 +127,7 @@ for notice in crt/COPYING.MinGW-w64-runtime.txt gcc/COPYING.RUNTIME gcc/COPYING3
     [[ -s "$out/evidence/licenses/$notice" ]]
 done
 ./ffmpeg.exe -L > "$out/evidence/ffmpeg-license.txt" 2>&1
-objdump -p "$out/ffmpeg.exe" | grep 'DLL Name:' > "$out/evidence/imports.txt"
+objdump -p "$out/ffmpeg.exe" "$out/ffprobe.exe" | grep 'DLL Name:' > "$out/evidence/imports.txt"
 # No MSYS2 or MinGW helper DLL should be required at runtime.
 if grep -Ei 'DLL Name: (msys-|cygwin|libgcc|libwinpthread|libstdc\+\+|libogg|libvorbis|libopus|libmp3lame)' "$out/evidence/imports.txt"; then
     echo 'Unexpected non-system dynamic dependency' >&2; exit 1

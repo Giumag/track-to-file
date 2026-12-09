@@ -184,7 +184,7 @@ jobs:
   windows-embedded-runtime:
     needs: spotapi-source-build
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       PYTHONUTF8: '1'
       PIP_NO_INPUT: '1'
@@ -235,13 +235,27 @@ jobs:
           python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r provider-candidate/candidate-requirements.txt -d provider-candidate
           python -m pip install --only-binary=:all: pip-audit==2.10.1
           python -m pip_audit --strict --no-deps --disable-pip -r provider-candidate/runtime-candidate.txt --format json --output provider-candidate/pip-audit.json
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: false
+          install: >-
+            make curl gnupg tar gzip xz diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
+      - name: Build the verified source-based FFmpeg and ffprobe
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          bash desktop/build-audio-ffmpeg.sh "$(cygpath -u "$RUNNER_TEMP")/ttf-provider-audio" 2>&1 | tee "$(cygpath -u "$RUNNER_TEMP")/ttf-provider-audio.log"
       - name: Assemble existing internal Windows preview with the provider runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'ttf provider preview'
           Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-provider-preview.log')
-          try { & ./desktop/windows-preview.ps1 -BuildRoot $root -ProviderCandidateRoot (Join-Path $PWD 'provider-candidate') } finally { Stop-Transcript }
+          try { & ./desktop/windows-preview.ps1 -BuildRoot $root -ProviderCandidateRoot (Join-Path $PWD 'provider-candidate') -AudioCandidateRoot (Join-Path $env:RUNNER_TEMP 'ttf-provider-audio') } finally { Stop-Transcript }
       - name: Build, install, test and uninstall the internal provider preview
         shell: pwsh
         run: |
@@ -256,6 +270,12 @@ jobs:
             provider-candidate/runtime-candidate.txt
             provider-candidate/inventory.json
             provider-candidate/pip-audit.json
+            ${{ runner.temp }}/ttf-provider-audio.log
+            ${{ runner.temp }}/ttf-provider-audio/evidence/
+            ${{ runner.temp }}/ttf provider preview/wheel-notices.json
+            ${{ runner.temp }}/ttf provider preview/Track-to-File-alpha-corresponding-sources.zip
+            ${{ runner.temp }}/ttf provider preview/provider-webm-contract.log
+            ${{ runner.temp }}/ttf provider preview/installed-provider-webm-contract.log
             ${{ runner.temp }}/ttf-provider-preview.log
             ${{ runner.temp }}/ttf-provider-installer.log
             ${{ runner.temp }}/ttf provider preview/install.log

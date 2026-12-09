@@ -1,8 +1,8 @@
 # Internal Windows x64 assembly experiment. Never upload the assembled binaries.
 param([Parameter(Mandatory=$true)][string]$BuildRoot, [string]$AudioCandidateRoot, [string]$ProviderCandidateRoot)
 $ErrorActionPreference = 'Stop'
-# The provider experiment must never feed the existing alpha installer path.
-if ($ProviderCandidateRoot -and $AudioCandidateRoot) { throw 'Provider runtime experiment is internal only' }
+# The provider experiment remains internal and must use the source-built audio candidate.
+if ($ProviderCandidateRoot -and -not $AudioCandidateRoot) { throw 'Provider preview requires verified source-built FFmpeg' }
 if ($env:RUNNER_ARCH -ne 'X64' -or $env:OS -ne 'Windows_NT') { throw 'Windows x64 runner required' }
 if (Test-Path -LiteralPath $BuildRoot) { throw 'Build directory must not exist' }
 $source = Split-Path $PSScriptRoot -Parent
@@ -53,14 +53,20 @@ $ff = Join-Path $resources 'ffmpeg'
 New-Item -ItemType Directory -Path $ff | Out-Null
 if ($AudioCandidateRoot) {
     # Only use the candidate built and tested earlier in this same CI job.
-    $candidate = Join-Path $AudioCandidateRoot 'ffmpeg.exe'
     $evidence = Join-Path $AudioCandidateRoot 'evidence'
-    $record = (Get-Content -LiteralPath (Join-Path $evidence 'binary-sha256.txt') -Raw).Trim()
-    if ($record -notmatch '^([0-9a-fA-F]{64})\s+.+$') { throw 'Invalid candidate checksum record' }
-    $expected = $Matches[1]
-    $actual = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
-    if ($actual -ne $expected) { throw 'Source-built FFmpeg checksum mismatch' }
-    Copy-Item -LiteralPath $candidate -Destination $ff
+    $records = @(Get-Content -LiteralPath (Join-Path $evidence 'binary-sha256.txt'))
+    if ($records.Count -ne 2) { throw 'Expected FFmpeg and ffprobe checksums' }
+    foreach ($program in @('ffmpeg.exe', 'ffprobe.exe')) {
+        $pattern = '^([0-9a-fA-F]{64})\s+' + [regex]::Escape($program) + '$'
+        $record = @($records | Where-Object { $_ -match $pattern })
+        if ($record.Count -ne 1 -or $record[0] -notmatch $pattern) { throw "Invalid checksum record: $program" }
+        $expected = $Matches[1]
+        $candidate = Join-Path $AudioCandidateRoot $program
+        $actual = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash
+        if ($actual -ne $expected) { throw "Source-built checksum mismatch: $program" }
+        Copy-Item -LiteralPath $candidate -Destination $ff
+        Write-Host "PREVIEW_AUDIO_SOURCE $program SHA256 $actual"
+    }
     foreach ($notice in @('COPYING.LGPLv2.1', 'COPYING.LGPLv3', 'LICENSE.md')) {
         Copy-Item -LiteralPath (Join-Path $evidence $notice) -Destination $ff
     }
@@ -92,7 +98,7 @@ if ($AudioCandidateRoot) {
     foreach ($notice in @('LICENSE','LICENSES.chromium.html','resources/python/LICENSE.txt')) {
         if (-not (Test-Path -LiteralPath (Join-Path $package $notice) -PathType Leaf)) { throw "Missing runtime notice: $notice" }
     }
-    Write-Host "PREVIEW_FFMPEG_SOURCE signed-source-candidate SHA256 $actual"
+    Write-Host "PREVIEW_FFMPEG_SOURCE signed-source-candidate"
 } else {
     Expand-Archive -LiteralPath $ffmpeg -DestinationPath (Join-Path $downloads.FullName 'ffmpeg')
     $ffroot = @(Get-ChildItem (Join-Path $downloads.FullName 'ffmpeg') -Directory)
@@ -126,9 +132,15 @@ if ($ProviderCandidateRoot) {
     Write-Host 'PASS: source-built spotDL runtime in the actual embedded Windows package (offline contract)'
     & $embedded $contract --audio-contract 2>&1 | Tee-Object -FilePath (Join-Path $build.FullName 'provider-audio-contract.log')
     if ($LASTEXITCODE -ne 0) { throw 'Embedded spotDL audio contract failed' }
+    & $embedded $contract --audio-contract --webm-fixture 2>&1 | Tee-Object -FilePath (Join-Path $build.FullName 'provider-webm-contract.log')
+    if ($LASTEXITCODE -ne 0) { throw 'Embedded spotDL WebM contract failed' }
 }
 & (Join-Path $ff 'ffmpeg.exe') -version
 if ($LASTEXITCODE -ne 0) { throw 'Bundled FFmpeg failed' }
+if ($AudioCandidateRoot) {
+    & (Join-Path $ff 'ffprobe.exe') -version
+    if ($LASTEXITCODE -ne 0) { throw 'Bundled ffprobe failed' }
+}
 # Use the actual bundled engine and FFmpeg for all supported output formats.
 & $embedded (Join-Path $source 'desktop/windows-preview-formats.py')
 if ($LASTEXITCODE -ne 0) { throw 'Bundled conversion regression failed' }

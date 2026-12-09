@@ -52,7 +52,7 @@ build_library() (
 build_library libogg-1.3.6
 build_library libvorbis-1.3.7 --with-ogg="$prefix"
 build_library opus-1.6.1 --disable-extra-programs --disable-doc
-build_library lame-4.0 --disable-frontend
+build_library lame-4.0 --disable-frontend --disable-decoder
 cd "$work/ffmpeg-9.1"
 ./configure --prefix="$prefix" --target-os=mingw32 --arch=x86_64 \
     --disable-autodetect --disable-network --disable-doc --disable-debug \

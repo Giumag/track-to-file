@@ -5,6 +5,8 @@ const italian = {
   'Convert MP3 files you own or have permission to use. Your originals remain unchanged.': 'Converti file MP3 di tua proprietà o che sei autorizzato a utilizzare. Gli originali rimangono invariati.',
   'Local conversion': 'Conversione locale',
   'Output format': 'Formato di uscita',
+  'Update tags in verified MP3 outputs without audio re-encoding.': 'Aggiorna i tag degli MP3 verificati senza ricodificare l’audio.',
+  'Updated MP3 tags': 'Tag MP3 aggiornati',
   'Reused verified files': 'File verificati riutilizzati',
   'Folder layout': 'Struttura cartelle',
   'content': 'Cartella del contenuto',

@@ -357,6 +357,7 @@ function resetCatalogTracks() {
   if (!previewCatalog) return;
   catalogTracksController?.abort();
   $('catalogExport').classList.add('hidden');
+  $('catalogRefreshTags').checked = false;
   $('catalogExportStatus').textContent = '';
   $('commonsSources').value = '';
   resetCommonsDiscovery();
@@ -374,6 +375,7 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
   catalogTracksController = controller;
   $('catalogTracksBtn').disabled = true;
   $('catalogExport').classList.add('hidden');
+  $('catalogRefreshTags').checked = false;
   $('catalogExportStatus').textContent = '';
   $('commonsSources').value = '';
   resetCommonsDiscovery();
@@ -464,7 +466,8 @@ async function exportCatalog(online = false) {
     const quality = format === 'mp3' ? $('catalogBitrate').value : 'auto';
     const layout = $('catalogLayout').value;
     const reuse = $('catalogReuse').checked;
-    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources, quality, layout, reuse) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url, quality, layout, reuse));
+    const refresh = format === 'mp3' && reuse && $('catalogRefreshTags').checked;
+    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources, quality, layout, reuse, refresh) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url, quality, layout, reuse, refresh));
     if (currentPreview === preview && currentPreviewUrl === url)
       $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
   } catch (error) {
@@ -518,12 +521,12 @@ async function refreshExportJob() {
     if (acquiring || job.status === 'preparing') progress.removeAttribute('value');
     else { progress.max = Math.max(1, job.total || 0); progress.value = job.completed || 0; }
     $('exportJobStatus').textContent = `${labels[job.status] || job.status} · ${job.format.toUpperCase()}` +
-      (acquiring || job.status === 'preparing' ? '' : ` · ${job.completed || 0}/${job.total || 0} · ${job.reused || 0} riutilizzati / reused`);
+      (acquiring || job.status === 'preparing' ? '' : ` · ${job.completed || 0}/${job.total || 0} · ${job.reused || 0} riutilizzati / reused · ${job.refreshed || 0} tag aggiornati / updated`);
     $('exportJobCurrent').textContent = acquiring ? 'Acquisizione sorgenti / Acquiring sources' : (job.current || '');
     $('cancelExportJob').disabled = !job.canCancel;
     $('exportJobCancelStatus').textContent = job.status === 'running' && job.cancelPending
       ? 'Annullamento richiesto, attendo il prossimo punto sicuro / Cancel requested, waiting for a safe boundary' : '';
-    const results = {converted: 'Creato / Created', reused: 'Riutilizzato / Reused'};
+    const results = {converted: 'Creato / Created', reused: 'Riutilizzato / Reused', refreshed: 'Tag aggiornati / Tags updated'};
     $('exportJobLog').textContent = [...(job.events || []).map(event => `${results[event.result] || event.result}: ${event.name}`),
       ...(job.errors || []).map(error => `Errore / Error: ${error}`)].join('\n');
   } catch (error) {
@@ -561,7 +564,16 @@ if (previewCatalog) {
       $('localConvertStatus').textContent = 'Errore / Error: ' + error.message;
     } finally { button.disabled = format.disabled = quality.disabled = false; void refreshExportLibrary(); }
   });
-  $('catalogExportFormat').addEventListener('change', () => { $('catalogMp3Quality').hidden = $('catalogExportFormat').value !== 'mp3'; });
+  const syncTagRefresh = () => {
+    const mp3 = $('catalogExportFormat').value === 'mp3';
+    $('catalogMp3Quality').hidden = !mp3;
+    const checkbox = $('catalogRefreshTags');
+    checkbox.disabled = !mp3 || !$('catalogReuse').checked;
+    if (checkbox.disabled) checkbox.checked = false;
+  };
+  $('catalogExportFormat').addEventListener('change', syncTagRefresh);
+  $('catalogReuse').addEventListener('change', syncTagRefresh);
+  syncTagRefresh();
   $('catalogExportBtn').addEventListener('click', () => exportCatalog());
   $('commonsExportBtn').addEventListener('click', () => exportCatalog(true));
 }

@@ -12,6 +12,6 @@ contextBridge.exposeInMainWorld('trackToFileLocal', {
   openExportFolder: id => ipcRenderer.invoke('ttf:open-export-folder', id),
   retryCatalog: () => ipcRenderer.invoke('ttf:retry-catalog'),
   convert: (format, bitrate = 'auto') => ipcRenderer.invoke('ttf:convert-local', format, bitrate),
-  convertCatalog: (format, url, catalogUrl, bitrate = 'auto', layout = 'content', reuse = false) => ipcRenderer.invoke('ttf:convert-catalog', format, url, catalogUrl, null, bitrate, layout, reuse),
-  convertCatalogOnline: (format, url, catalogUrl, sources, bitrate = 'auto', layout = 'content', reuse = false) => ipcRenderer.invoke('ttf:convert-catalog', format, url, catalogUrl, sources, bitrate, layout, reuse),
+  convertCatalog: (format, url, catalogUrl, bitrate = 'auto', layout = 'content', reuse = false, refresh = false) => ipcRenderer.invoke('ttf:convert-catalog', format, url, catalogUrl, null, bitrate, layout, reuse, refresh),
+  convertCatalogOnline: (format, url, catalogUrl, sources, bitrate = 'auto', layout = 'content', reuse = false, refresh = false) => ipcRenderer.invoke('ttf:convert-catalog', format, url, catalogUrl, sources, bitrate, layout, reuse, refresh),
 });

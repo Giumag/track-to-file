@@ -43,6 +43,8 @@ def main():
             assert parse_qs(urlsplit(path).query)['resource'] == [URL]
             return {'resource': URL, 'relations': [{'target-type': 'release', 'release': {'id': ID, 'title': 'Album'}}]}
         assert path.startswith('release/' + ID + '?')
+        if (root / 'updated-metadata').exists():
+            catalog['date'] = '2025-01-02'
         return catalog
 
     def open_url(url):

@@ -160,6 +160,11 @@ def route(root, one, two, manifest):
         assert client.post('/api/start', json={}, base_url=base, headers=parent).status_code == 403
         for invalid in ({**payload, 'catalog_url': 'https://evil.invalid/'}, {**payload, 'files': [str(one)]}, {k:v for k,v in payload.items() if k != 'url'}, {k:v for k,v in payload.items() if k != 'catalog_url'}):
             assert client.post(endpoint, json=invalid, base_url=base, headers=parent).status_code == 400
+        for invalid in ({**payload, 'layout': 'flat', 'reuse': True, 'refresh_tags': True},
+                        {**payload, 'format': 'mp3', 'layout': 'flat', 'reuse': False, 'refresh_tags': True},
+                        {**payload, 'format': 'mp3', 'reuse': True, 'refresh_tags': True},
+                        {**payload, 'refresh_tags': 'true'}):
+            assert client.post(endpoint, json=invalid, base_url=base, headers=parent).status_code == 400
         response = client.post(endpoint, json=payload, base_url=base, headers=parent)
         assert response.status_code == 200, response.data
         deadline = time.monotonic() + 15

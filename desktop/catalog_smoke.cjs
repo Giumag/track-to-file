@@ -174,6 +174,28 @@ module.exports = function catalogSmoke(root) {
     assert.equal(await evaluate("window.trackToFileLocal.cancelExport()"), false);
     assert.equal(approvals.length, 0);
     console.log('PASS: real Electron acquisition progress, parent-only cancel, pending feedback and safe canceled state (held fixture transfer)');
+    fs.writeFileSync(path.join(root, 'updated-metadata'), '');
+    approvals.push(1);
+    await evaluate(`(async () => {
+      const get = id => document.getElementById(id);
+      get('catalogReuse').checked = true;
+      get('catalogReuse').dispatchEvent(new Event('change'));
+      if (get('catalogRefreshTags').disabled || get('catalogRefreshTags').checked) throw Error('Tag refresh is not explicit');
+      get('catalogRefreshTags').click();
+      get('catalogExportBtn').click();
+      for (let i=0; i<500; i++) {
+        if (!get('catalogExportBtn').disabled && get('catalogExportStatus').textContent.includes('Done')) return;
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+      throw Error('Tag refresh timed out');
+    })()`);
+    const refreshed = await request();
+    assert.equal(refreshed.status, 'done');
+    assert.equal(refreshed.refreshed, 2);
+    assert.deepEqual(refreshed.events.map(e => e.result), ['refreshed','refreshed']);
+    assert.equal(fs.readdirSync(path.join(refreshed.folder, 'Various Artists', 'Album')).filter(n => n.endsWith('.mp3')).length, 4);
+    assert.equal(approvals.length, 0);
+    console.log('PASS: real Electron explicit MP3 tag refresh with no new output copies (fixture catalog and dialogs)');
     assert.equal(hash(), original);
     assert.equal(fs.readdirSync(output).length, 2);
     console.log('PASS: real Electron unified plain local, catalog discovery and Commons export, denied renderer API and invalid source, authorization cancellation, ordered output and provenance (provider transport and OS dialogs stubbed)');

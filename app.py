@@ -571,6 +571,8 @@ def _update_index_files_locked(plan: dict[str, Any], files: list[Path], receipts
     if receipts is not None:
         previous = entry.get("export_receipts", {})
         previous = previous if isinstance(previous, dict) else {}
+        replaced = {value["path"] for value in receipts.values()}
+        previous = {key: value for key, value in previous.items() if isinstance(value, dict) and value.get("path") not in replaced}
         entry["export_receipts"] = {key: value for key, value in {**previous, **receipts}.items()
                                     if isinstance(value, dict) and value.get("path") in entry["files"]}
     entry["last_used"] = now_ts()
@@ -3114,10 +3116,21 @@ def export_receipt_key(plan, relative, source_hash, fmt, bitrate, metadata):
     return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def export_audio_key(plan, relative, source_hash, fmt, bitrate, metadata):
+    # Stable only for the same recording and occurrence, not editable text tags.
+    identity = [plan["catalog_url"], plan["export_slots"][relative].partition(" - ")[0], metadata.get("recording_mbid"),
+                metadata.get("track_mbid"), metadata.get("disc_number"), metadata.get("track_number"), source_hash, fmt, bitrate]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
 def reusable_export(plan, key, folder, target):
-    entry = plan["entry"]
-    receipts = entry.get("export_receipts", {})
+    receipts = plan["entry"].get("export_receipts", {})
     receipt = receipts.get(key) if isinstance(receipts, dict) else None
+    return verified_export(plan, receipt, folder, target)
+
+
+def verified_export(plan, receipt, folder, target):
+    entry = plan["entry"]
     if not isinstance(receipt, dict):
         return None
     relative = receipt.get("path")
@@ -3157,13 +3170,33 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                 if index_plan is not None and "export_slots" in index_plan:
                     source_hash = export_digest(path)
                     key = export_receipt_key(index_plan, relative, source_hash, fmt, bitrate, metadata[relative])
+                    audio_key = export_audio_key(index_plan, relative, source_hash, fmt, bitrate, metadata[relative])
                     existing = reusable_export(index_plan, key, folder, target) if index_plan.get("reuse") else None
+                    refreshed = False
+                    receipt_hash = index_plan["entry"]["export_receipts"][key]["sha256"] if existing is not None else None
+                    if existing is None and fmt == "mp3" and index_plan.get("refresh_tags") and index_plan.get("reuse"):
+                        old = index_plan["entry"].get("export_receipts", {})
+                        matches = {}
+                        for receipt in old.values() if isinstance(old, dict) else ():
+                            if isinstance(receipt, dict) and receipt.get("audio_key") == audio_key:
+                                candidate = verified_export(index_plan, receipt, folder, target)
+                                if candidate is not None and candidate not in files.values():
+                                    matches[candidate] = receipt
+                        if len(matches) == 1:
+                            existing, receipt = next(iter(matches.items()))
+                            if export_digest(path) != source_hash:
+                                raise ValueError("Source changed before tag refresh.")
+                            receipt_hash = refresh_mp3_tags(existing, metadata[relative], expected_sha256=receipt["sha256"], ffmpeg=ffmpeg)
+                            refreshed = True
                     if existing is not None:
+                        receipts[key] = {"path": existing.relative_to(index_plan["destination_root"]).as_posix(),
+                                         "sha256": receipt_hash, "audio_key": audio_key}
                         published.append(existing)
                         with exports_lock:
                             exports[job_id]["completed"] += 1
-                            exports[job_id]["reused"] = exports[job_id].get("reused", 0) + 1
-                            exports[job_id]["events"].append({"result": "reused", "name": existing.relative_to(folder).as_posix()})
+                            counter = "refreshed" if refreshed else "reused"
+                            exports[job_id][counter] = exports[job_id].get(counter, 0) + 1
+                            exports[job_id]["events"].append({"result": counter, "name": existing.relative_to(folder).as_posix()})
                         continue
                 if metadata is not None:
                     export_audio(path, target, fmt, ffmpeg, bitrate, metadata=metadata[relative])
@@ -3177,7 +3210,7 @@ def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto",
                     exports[job_id]["events"].append({"result": "converted", "name": target.relative_to(folder).as_posix()})
                 if key is not None and export_digest(path) == source_hash:
                     receipts[key] = {"path": target.relative_to(index_plan["destination_root"]).as_posix(),
-                                     "sha256": export_digest(target)}
+                                     "sha256": export_digest(target), "audio_key": audio_key}
             except Exception as exc:
                 with exports_lock:
                     exports[job_id]["errors"].append(f"{path.name}: {exc}")
@@ -3404,7 +3437,7 @@ def catalog_layout_plan(payload, destination, files, metadata, manifest):
         relative = (directory / name).relative_to(folder).as_posix()
         names[relative], tags[relative] = source, row
     plan.update(catalog_url=manifest["catalog_url"], export_slots=dict(zip(names, files, strict=True)),
-                reuse=payload.get("reuse", False))
+                reuse=payload.get("reuse", False), refresh_tags=payload.get("refresh_tags", False))
     return folder, names, tags, plan
 
 
@@ -3456,6 +3489,9 @@ def api_local_export():
             raise ValueError("Invalid reuse option.")
         if isinstance(payload, dict) and "layout" in payload and (not isinstance(payload["layout"], str) or payload["layout"] not in OUTPUT_LAYOUTS or not DESKTOP_PREVIEW_CATALOG or "catalog_url" not in payload):
             raise ValueError("Invalid catalog output layout.")
+        if isinstance(payload, dict) and "refresh_tags" in payload and (type(payload["refresh_tags"]) is not bool or
+                (payload["refresh_tags"] and (payload.get("format") != "mp3" or payload.get("reuse") is not True or "layout" not in payload))):
+            raise ValueError("Invalid tag refresh option.")
         online = isinstance(payload, dict) and "commons_urls" in payload
         if online:
             from commons_audio import titles

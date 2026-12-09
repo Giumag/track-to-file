@@ -51,6 +51,23 @@
       {% elif preview_catalog %}
       <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.</p>
       {% endif %}
+      {% if spotdl_configuration_available %}
+      <details>
+        <summary>Catalogo spotDL / spotDL catalog</summary>
+        <p>Usa un'app Spotify autorizzata. Le credenziali rimangono in memoria fino alla chiusura. / Use an authorized Spotify app. Credentials remain in memory until closing.</p>
+        <form id="spotifyConfig" autocomplete="off">
+          <label for="spotifyClientId">Client ID</label>
+          <input id="spotifyClientId" type="text" required maxlength="128" autocomplete="off" spellcheck="false">
+          <label for="spotifyClientSecret">Client secret</label>
+          <input id="spotifyClientSecret" type="password" required maxlength="128" autocomplete="off">
+          <label for="spotifyAccessToken">Token utente opzionale / Optional user token</label>
+          <input id="spotifyAccessToken" type="password" maxlength="4096" autocomplete="off">
+          <button type="submit" class="input-action">Attiva per questa sessione / Enable for this session</button>
+          <p id="spotifyConfigStatus" role="status" aria-live="polite"></p>
+        </form>
+      </details>
+      {% endif %}
+      {% if spotdl_official %}<small>Riavvia l'app per cambiare credenziali. / Restart the app to change credentials.</small>{% endif %}
       {% if preview_fixture or preview_catalog %}<p id="previewStatus" role="status" aria-live="polite"></p>{% endif %}
       <div id="previewCard" class="preview hidden">
         <img id="previewImage" alt="Copertina Spotify">

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('trackToFileDesktop', {
 });
 
 contextBridge.exposeInMainWorld('trackToFileLocal', {
+  configureSpotify: (id, secret, token) => ipcRenderer.invoke('ttf:spotify-config', id, secret, token),
   exportJob: () => ipcRenderer.invoke('ttf:export-job'),
   cancelExport: () => ipcRenderer.invoke('ttf:cancel-export'),
   library: () => ipcRenderer.invoke('ttf:export-library'),

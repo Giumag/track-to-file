@@ -571,6 +571,24 @@ async function refreshExportJob() {
     if (!$('exportJobPanel').classList.contains('hidden')) $('exportJobCancelStatus').textContent = error.message;
   } finally { window.setTimeout(refreshExportJob, 500); }
 }
+const spotifyConfig = $('spotifyConfig');
+if (spotifyConfig) {
+  spotifyConfig.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = spotifyConfig.querySelector('button');
+    if (button.disabled || !window.trackToFileLocal?.configureSpotify) return;
+    const values = ['spotifyClientId', 'spotifyClientSecret', 'spotifyAccessToken'].map(id => $(id).value);
+    spotifyConfig.reset();
+    button.disabled = true;
+    const status = $('spotifyConfigStatus');
+    try {
+      status.textContent = 'Configurazione locale… / Local setup…';
+      await window.trackToFileLocal.configureSpotify(...values);
+    } catch (_) {
+      status.textContent = 'Configurazione non riuscita. Verifica i dati e termina eventuali esportazioni. / Setup failed. Check credentials and finish any exports.';
+    } finally { button.disabled = false; }
+  });
+}
 if (previewCatalog) {
   $('cancelExportJob').addEventListener('click', async () => {
     const button = $('cancelExportJob');

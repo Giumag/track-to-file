@@ -89,15 +89,30 @@ def main():
              patch.object(backend.SpotifyClient, '_use_official_api', False), \
              patch.object(backend, '_init_official_spotify_client', return_value=fixture) as init, \
              patch.object(backend, '_init_free_spotify_client', side_effect=AssertionError('Free client forbidden')) as free, \
-             patch.object(app, '_spotdl_credentials', ('fixture-id', secret, '')), \
+             patch.object(app, '_spotdl_credentials', ('', '', '')), \
              patch.object(app, '_direct_catalog_cache', OrderedDict()), \
              patch.object(app, 'SESSION_TOKEN', 'ab'*32), \
              patch.object(app, 'DESKTOP_SPIKE', 'preview-catalog'), \
              patch.object(app, 'DESKTOP_PREVIEW_CATALOG', True), \
-             patch.object(app, 'SPOTDL_OFFICIAL', True):
+             patch.object(app, 'LOCAL_EXPORT_TOKEN', 'cd'*32), \
+             patch.object(app, 'SPOTDL_OFFICIAL', False):
             client = app.app.test_client()
             base = f'http://127.0.0.1:{app.PORT}'
             headers = {app.SESSION_HEADER: 'ab'*32}
+            config_path = '/api/local-export/spotify-config'
+            credentials = dict(client_id='fixture-id', client_secret=secret, access_token='')
+            parent = {**headers, 'X-Track-To-File-Local-Export': 'cd'*32}
+            assert 'spotifyConfig' in client.get('/', base_url=base, headers=headers).get_data(as_text=True)
+            assert client.post(config_path, json=credentials, base_url=base).status_code == 403
+            assert client.post(config_path, json=credentials, base_url=base, headers=headers).status_code == 403
+            assert client.post(config_path, json={**credentials, 'client_secret': ''}, base_url=base, headers=parent).status_code == 400
+            configured = client.post(config_path, json=credentials, base_url=base, headers=parent)
+            assert configured.status_code == 200 and configured.json == {'ok': True}
+            assert secret not in configured.get_data(as_text=True) and init.call_count == 0
+            page = client.get('/', base_url=base, headers=headers).get_data(as_text=True)
+            assert 'id="spotifyConfig"' not in page and secret not in page
+            assert client.post(config_path, json=credentials, base_url=base, headers=parent).status_code == 409
+            print('PASS: parent-only one-time Spotify setup, no network on setup, credentials not echoed')
             for path, track_ids in expected.items():
                 url = ROOT + path
                 payload = {'url': url, 'manifest': True}

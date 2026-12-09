@@ -235,7 +235,18 @@ function installLocalMenu(origin) {
     const {files, destination, format, bitrate, ...catalog} = lastCatalog;
     return convert(format, {...catalog, reuse: true}, bitrate, true);
   };
-  return { request, convert, retry, cancel, jobStatus: () => ({...job, busy: localBusy,
+  const configureSpotify = async (client_id, client_secret, access_token) => {
+    if (localBusy || stopping) throw Error('Finish the current export first.');
+    localBusy = true;
+    try {
+      await request('/spotify-config', {client_id, client_secret, access_token});
+      lastCatalog = null;
+      retryAvailable = false;
+      await win.loadURL(origin + '/');
+      return true;
+    } finally { localBusy = false; }
+  };
+  return { request, convert, retry, cancel, configureSpotify, jobStatus: () => ({...job, busy: localBusy,
     canCancel: localBusy && job.status === 'running' && !cancelPending && !job.cancel_requested,
     cancelPending: cancelPending || !!job.cancel_requested}), canRetry: () => retryAvailable && !localBusy };
 }
@@ -345,6 +356,11 @@ app.whenReady().then(async () => {
   });
   if (previewCatalog) {
     const trusted = event => event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame && event.senderFrame.url === screenUrl;
+    ipcMain.handle('ttf:spotify-config', (event, ...args) => {
+      if (!trusted(event) || args.length !== 3 || args.some((value, i) => typeof value !== 'string' || value.length > (i === 2 ? 4096 : 128)))
+        throw Error('Untrusted Spotify configuration request');
+      return localActions.configureSpotify(...args);
+    });
     ipcMain.handle('ttf:export-job', (event, ...args) => {
       if (!trusted(event) || args.length) throw Error('Untrusted job status request');
       return localActions.jobStatus();

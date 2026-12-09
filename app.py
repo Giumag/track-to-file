@@ -59,7 +59,7 @@ DESKTOP_PREVIEW_FIXTURE = DESKTOP_SPIKE == "preview-fixture"
 DESKTOP_PREVIEW_CATALOG = DESKTOP_SPIKE == "preview-catalog"
 _spotdl_credentials = tuple(os.environ.pop(name, "") for name in (
     "TTF_SPOTIFY_CLIENT_ID", "TTF_SPOTIFY_CLIENT_SECRET", "TTF_SPOTIFY_ACCESS_TOKEN"))
-SPOTDL_OFFICIAL = DESKTOP_PREVIEW_CATALOG and any(_spotdl_credentials)
+SPOTDL_OFFICIAL = DESKTOP_PREVIEW_CATALOG and all(_spotdl_credentials[:2])
 DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
 DESKTOP_FIXTURE_JOB = "deca0de00001"
 DESKTOP_LOCAL_EXPORT = DESKTOP_SPIKE == "local-export"
@@ -136,7 +136,7 @@ def reject_external_requests():
     if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
         return jsonify({"error": "Sessione non autorizzata."}), 403
 
-    if request.path in {"/api/local-export", "/api/local-export/cancel", "/api/local-export/library", "/api/local-export/folder"}:
+    if request.path in {"/api/local-export", "/api/local-export/cancel", "/api/local-export/library", "/api/local-export/folder", "/api/local-export/spotify-config"}:
         if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and LOCAL_EXPORT_TOKEN and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
             return None
         return jsonify({"error": "Local export is restricted to the desktop parent."}), 403
@@ -2798,9 +2798,45 @@ end run
         raise RuntimeError("Selettore grafico non disponibile: inserisci il percorso manualmente.") from exc
 
 
+def spotdl_configuration_available():
+    if not DESKTOP_PREVIEW_CATALOG or SPOTDL_OFFICIAL:
+        return False
+    try:
+        return version("spotdl") == "4.6.0"
+    except PackageNotFoundError:
+        return False
+
+
 @app.get("/")
 def index():
-    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG, spotdl_official=SPOTDL_OFFICIAL)
+    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG, spotdl_official=SPOTDL_OFFICIAL, spotdl_configuration_available=spotdl_configuration_available())
+
+
+@app.post("/api/local-export/spotify-config")
+def api_spotify_config():
+    """Parent-only, one-time, in-memory setup. Never echo or persist credentials."""
+    global _spotdl_credentials, SPOTDL_OFFICIAL
+    if not DESKTOP_PREVIEW_CATALOG:
+        return jsonify({"error": "Spotify configuration unavailable."}), 403
+    if request.content_length is None or request.content_length > 8192:
+        return jsonify({"error": "Invalid Spotify configuration."}), 400
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"client_id", "client_secret", "access_token"}:
+        return jsonify({"error": "Invalid Spotify configuration."}), 400
+    client_id, secret, token = (payload[key] for key in ("client_id", "client_secret", "access_token"))
+    if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) for value in (client_id, secret)) or not isinstance(token, str) or not re.fullmatch(r"[!-~]{0,4096}", token):
+        return jsonify({"error": "Invalid Spotify credentials."}), 400
+    with _direct_catalog_lock, exports_lock:
+        if desktop_export_closing or exports.get(LOCAL_EXPORT_JOB, {}).get("status") == "running":
+            return jsonify({"error": "Finish the current export first."}), 409
+        if SPOTDL_OFFICIAL:
+            return jsonify({"error": "Restart Track to File to change Spotify credentials."}), 409
+        if not spotdl_configuration_available():
+            return jsonify({"error": "Compatible spotDL runtime unavailable."}), 503
+        _spotdl_credentials = (client_id, secret, token)
+        SPOTDL_OFFICIAL = True
+        _direct_catalog_cache.clear()
+    return jsonify({"ok": True})
 
 
 @app.get("/api/system")

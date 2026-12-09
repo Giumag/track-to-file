@@ -115,6 +115,8 @@ jobs:
           python-version: '3.13'
       - name: Native process contention and crash recovery
         run: python tests/test_m1_instance_lock.py
+      - name: Native provider environment and paths
+        run: python tests/test_m1_provider_environment.py
   desktop-windows:
     runs-on: windows-latest
     timeout-minutes: 12

@@ -328,7 +328,7 @@ function setPreview(data, sourceUrl) {
   currentPreviewUrl = sourceUrl;
   previewTitle.textContent = data.title;
   if (previewFixture) $('previewDetails').textContent = 'Demo offline · ' + data.canonical_url;
-  if (previewCatalog) $('previewDetails').textContent = 'MusicBrainz · ' + data.catalog_url;
+  if (previewCatalog) $('previewDetails').textContent = (data.source === 'spotdl' ? 'spotDL · ' + data.canonical_url : 'MusicBrainz · ' + data.catalog_url);
   previewType.textContent = typeLabels[data.type] || 'Spotify';
   if (data.thumbnail && !previewOnly) {
     previewImage.src = data.thumbnail;
@@ -340,9 +340,9 @@ function setPreview(data, sourceUrl) {
   previewCard.classList.remove('hidden');
   previewCard.classList.toggle('no-cover', !data.thumbnail);
   resetCatalogTracks();
-  if (previewCatalog && ['track', 'album', 'artist'].includes(data.type)) {
+  if (previewCatalog && (['track', 'album', 'artist'].includes(data.type) || (data.source === 'spotdl' && data.type === 'playlist'))) {
     $('catalogTracks').classList.remove('hidden');
-    $('catalogTracksBtn').textContent = data.type === 'artist' ? 'Elenca pubblicazioni / List releases' : 'Elenca tracce / List tracks';
+    $('catalogTracksBtn').textContent = data.type === 'artist' && data.source !== 'spotdl' ? 'Elenca pubblicazioni / List releases' : 'Elenca tracce / List tracks';
   }
   renderLayoutPreview();
 }
@@ -395,7 +395,7 @@ async function loadCatalogTracks(releaseUrl = null, offset = 0) {
     if (controller.signal.aborted || currentPreview !== preview || urlInput.value.trim() !== url) return;
     if (!response.ok) throw Error(data.error || 'Catalog unavailable');
     if (data.catalog_url !== (releaseUrl || preview.catalog_url)) throw Error('Catalog changed; refresh preview');
-    if (preview.type === 'artist' && !releaseUrl) {
+    if (preview.type === 'artist' && preview.source !== 'spotdl' && !releaseUrl) {
       for (const release of data.releases) {
         const li = document.createElement('li');
         const button = document.createElement('button');
@@ -420,13 +420,14 @@ async function loadCatalogTracks(releaseUrl = null, offset = 0) {
       return;
     }
     selectedCatalogUrl = data.catalog_url;
+    $('commonsSources').closest('details').classList.toggle('hidden', data.source === 'spotdl');
     for (const track of data.tracks) {
       const li = document.createElement('li');
       const number = track.disc_number ? `${track.disc_number}-${track.track_number} · ` : '';
       li.textContent = number + track.name + (track.artists.length ? ' — ' + track.artists.join(', ') : '');
       $('catalogTrackList').append(li);
     }
-    $('catalogTracksStatus').textContent = `${releaseUrl ? data.title + " · " : ""}${data.track_count} · MusicBrainz · Solo metadati / Metadata only`;
+    $('catalogTracksStatus').textContent = `${releaseUrl ? data.title + " · " : ""}${data.track_count} · ${data.source === 'spotdl' ? 'spotDL' : 'MusicBrainz'} · Solo metadati / Metadata only`;
     if (window.trackToFileLocal?.convertCatalog) $('catalogExport').classList.remove('hidden');
   } catch (error) {
     if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksStatus').textContent = 'Elenco non disponibile / List unavailable: ' + error.message;
@@ -488,7 +489,7 @@ async function exportCatalog(online = false) {
   const url = urlInput.value.trim();
   if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
   const catalogUrl = selectedCatalogUrl;
-  if (!catalogUrl) return;
+  if (!catalogUrl || (online && preview.source === 'spotdl')) return;
   const sources = online ? $('commonsSources').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : null;
   if (online && (!sources.length || sources.length > 20)) {
     $('catalogExportStatus').textContent = 'Inserisci 1–20 link Commons / Enter 1–20 Commons links';
@@ -653,7 +654,7 @@ async function requestPreview(refresh = false) {
       return null;
     }
     setPreview(data, url);
-    if (previewStatus) previewStatus.textContent = previewCatalog ? 'MusicBrainz · Anteprima pronta / Preview ready' : 'Anteprima demo pronta / Demo preview ready';
+    if (previewStatus) previewStatus.textContent = previewCatalog ? (data.source === 'spotdl' ? 'spotDL' : 'MusicBrainz') + ' · Anteprima pronta / Preview ready' : 'Anteprima demo pronta / Demo preview ready';
     return data;
   } catch (err) {
     if (!controller.signal.aborted && urlInput.value.trim() === url && err.name !== 'AbortError') {

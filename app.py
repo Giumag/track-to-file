@@ -57,6 +57,9 @@ if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test", "loc
 
 DESKTOP_PREVIEW_FIXTURE = DESKTOP_SPIKE == "preview-fixture"
 DESKTOP_PREVIEW_CATALOG = DESKTOP_SPIKE == "preview-catalog"
+_spotdl_credentials = tuple(os.environ.pop(name, "") for name in (
+    "TTF_SPOTIFY_CLIENT_ID", "TTF_SPOTIFY_CLIENT_SECRET", "TTF_SPOTIFY_ACCESS_TOKEN"))
+SPOTDL_OFFICIAL = DESKTOP_PREVIEW_CATALOG and any(_spotdl_credentials)
 DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
 DESKTOP_FIXTURE_JOB = "deca0de00001"
 DESKTOP_LOCAL_EXPORT = DESKTOP_SPIKE == "local-export"
@@ -582,6 +585,10 @@ def _update_index_files_locked(plan: dict[str, Any], files: list[Path], receipts
 
 
 def fetch_spotify_preview(spotify_url: str, *, refresh: bool = False) -> dict[str, str]:
+    if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
+        manifest = direct_spotdl_manifest(spotify_url, refresh=refresh)
+        return {key: manifest[key] for key in ("source", "title", "canonical_url", "catalog_url")} | {
+            "type": manifest["entity_type"], "thumbnail": ""}
     key = spotify_uri_to_url(spotify_url).strip()
     if not refresh:
         with preview_cache_lock:
@@ -1222,6 +1229,10 @@ def load_spotdl_manifest(path: Path, *, strict=False) -> list[dict[str, Any]]:
             payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Manifest Spotify non leggibile: {exc}") from exc
+    return validate_spotdl_rows(payload, strict=strict)
+
+
+def validate_spotdl_rows(payload, *, strict=False):
     if not isinstance(payload, list):
         raise RuntimeError("Il manifest Spotify non contiene una lista di tracce.")
     if strict and not 1 <= len(payload) <= 500:
@@ -2789,7 +2800,7 @@ end run
 
 @app.get("/")
 def index():
-    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG)
+    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG, spotdl_official=SPOTDL_OFFICIAL)
 
 
 @app.get("/api/system")
@@ -2877,6 +2888,11 @@ def api_preview():
     if not valid:
         return jsonify({"error": validation_error}), 400
     try:
+        if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
+            if payload.get("discover") is True:
+                return jsonify({"error": "Online acquisition is not enabled for the spotDL catalog."}), 403
+            if payload.get("manifest") is True:
+                return jsonify(direct_spotdl_manifest(spotify_url, refresh=payload.get("refresh") is True))
         if DESKTOP_PREVIEW_CATALOG and payload.get("discover") is True:
             from commons_audio import discover
             from musicbrainz_preview import CatalogError
@@ -3358,6 +3374,10 @@ def spotdl_export_manifest(path):
     except (RuntimeError, UnicodeError) as exc:
         raise ValueError("Unreadable or invalid spotDL manifest.") from exc
 
+    return spotdl_manifest_rows(songs, file.stem)
+
+
+def spotdl_manifest_rows(songs, fallback_title):
     def text(value):
         if not isinstance(value, str) or len(value) > 1000 or any(ord(c) < 32 for c in value):
             raise ValueError("Invalid text in spotDL manifest.")
@@ -3413,9 +3433,47 @@ def spotdl_export_manifest(path):
     collection = next(iter(collection_urls)) if len(collection_urls) == 1 and all(song.get("list_url") in collection_urls for song in songs) else None
     if collection is None and len(rows) == 1:
         collection = rows[0]["url"]
-    title = next(iter(collection_names)) if collection and len(collection_names) == 1 else file.stem
+    title = next(iter(collection_names)) if collection and len(collection_names) == 1 else fallback_title
     return dict(source="spotdl", title=title, canonical_url=collection or identity,
                 catalog_url=identity, entity_type=detect_spotify_type(collection) if collection else "music", tracks=rows)
+
+
+_direct_catalog_cache = OrderedDict()
+_direct_catalog_lock = threading.Lock()
+
+
+def direct_spotdl_manifest(url, *, refresh=False):
+    from spotdl_catalog import resolve_rows
+
+    resolved = resolve_spotify_url(url)
+    kind, identifier = urlsplit(resolved).path.strip("/").split("/")[-2:]
+    canonical = f"https://open.spotify.com/{kind}/{identifier}"
+    with _direct_catalog_lock:
+        cached = _direct_catalog_cache.get(canonical)
+        if not refresh and cached and time.monotonic() - cached[0] < PREVIEW_TTL:
+            return cached[1]
+        songs = validate_spotdl_rows(resolve_rows(canonical, *_spotdl_credentials), strict=True)
+        if kind == "track":
+            if len(songs) != 1 or songs[0]["url"] != canonical:
+                raise ValueError("Track identity mismatch.")
+            title = songs[0].get("name") or identifier
+        else:
+            if any(row.get("list_url") != canonical or row.get("list_length") != len(songs) for row in songs):
+                raise ValueError("Incomplete or mismatched collection.")
+            if kind == "album" and any(row.get("tracks_count") != len(songs) for row in songs):
+                raise ValueError("Incomplete album.")
+            if kind == "playlist" and any(type(row.get("list_position")) is not int for row in songs):
+                raise ValueError("Missing playlist positions.")
+            title = identifier
+        manifest = spotdl_manifest_rows(songs, title)
+        if manifest["canonical_url"] != canonical:
+            raise ValueError("Catalog identity mismatch.")
+        manifest["track_count"] = len(songs)
+        _direct_catalog_cache[canonical] = (time.monotonic(), manifest)
+        _direct_catalog_cache.move_to_end(canonical)
+        while len(_direct_catalog_cache) > 8:
+            _direct_catalog_cache.popitem(last=False)
+        return manifest
 
 
 def spotdl_export_files(manifest, sources):
@@ -3531,6 +3589,11 @@ def catalog_manifest_for_selection(payload):
     url, expected = payload.get("url"), payload.get("catalog_url")
     if not isinstance(url, str) or not isinstance(expected, str) or not validate_spotify_input(url)[0]:
         raise ValueError("Invalid catalog selection.")
+    if SPOTDL_OFFICIAL:
+        manifest = direct_spotdl_manifest(url)
+        if manifest["catalog_url"] != expected:
+            raise ValueError("Catalog selection changed; refresh the track list.")
+        return manifest
     preview = fetch_spotify_preview(url)
     if preview.get("type") == "artist":
         return catalog_manifest(preview, expected)
@@ -3545,10 +3608,14 @@ def catalog_export_plan(payload):
     files, destination, fmt = local_export_plan(payload)
     try:
         manifest = catalog_manifest_for_selection(payload)
-        files = catalog_export_files(manifest, files.values())
+        files = (spotdl_export_files if manifest.get("source") == "spotdl" else catalog_export_files)(manifest, files.values())
     except (MutagenError, UnicodeError) as exc:
         raise ValueError("Unreadable audio or identity tags.") from exc
-    return files, destination, fmt, catalog_export_metadata(files, manifest), manifest
+    metadata = catalog_export_metadata(files, manifest)
+    if manifest.get("source") == "spotdl":
+        for row in metadata.values():
+            row["spotify_manifest_url"] = row["url"]
+    return files, destination, fmt, metadata, manifest
 
 
 def catalog_layout_plan(payload, destination, files, metadata, manifest):
@@ -3654,6 +3721,8 @@ def api_local_export():
                 raise ValueError("Invalid spotDL manifest export.")
             files, destination, fmt, metadata, manifest = spotdl_export_plan(payload)
         elif online:
+            if SPOTDL_OFFICIAL:
+                raise ValueError("Online acquisition is not enabled for the spotDL catalog.")
             from commons_audio import titles
             if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload or not all(isinstance(payload.get(k), str) for k in ("url", "catalog_url")):
                 raise ValueError("Invalid online catalog export.")

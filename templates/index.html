@@ -26,13 +26,13 @@
     <section class="hero">
       <div class="badge">{% if preview_catalog %}DESKTOP · LOCAL{% else %}WEB APP LOCALE{% endif %}</div>
       <h1>{% if preview_catalog %}Esporta la tua musica / Export your music{% elif preview_fixture %}Anteprima musicale / Music preview{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
-      <p class="lead">{% if preview_fixture %}Prova il catalogo sintetico / Try the synthetic catalog.{% elif preview_catalog %}Cerca nel catalogo aperto MusicBrainz. / Look up the open MusicBrainz catalog.{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
+      <p class="lead">{% if preview_fixture %}Prova il catalogo sintetico / Try the synthetic catalog.{% elif spotdl_official %}Catalogo spotDL · API ufficiale Spotify / spotDL catalog · official Spotify API.{% elif preview_catalog %}Cerca nel catalogo aperto MusicBrainz. / Look up the open MusicBrainz catalog.{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
     </section>
 
     <section class="card composer">
       <div class="composer-label">
         <label for="spotifyUrl">Link Spotify</label>
-        <span>{% if preview_catalog %}Brano · Album · Artista / Track · Album · Artist{% else %}Brano · Album · Playlist · Artista{% endif %}</span>
+        <span>{% if spotdl_official %}Brano · Album · Playlist · Artista / Track · Album · Playlist · Artist{% elif preview_catalog %}Brano · Album · Artista / Track · Album · Artist{% else %}Brano · Album · Playlist · Artista{% endif %}</span>
       </div>
 
       <div class="input-shell">
@@ -46,6 +46,8 @@
       {% if preview_fixture %}
       <p>Demo offline: titoli sintetici, nessun accesso a Spotify o acquisizione audio. / Offline demo: synthetic titles, no Spotify access or audio acquisition.</p>
       <p>Link di prova / Sample links: <code>spotify:track:TTFTrack001</code>, <code>spotify:album:TTFAlbum001</code>, <code>spotify:playlist:TTFPlaylist001</code>, <code>spotify:artist:TTFArtist001</code>, <code>https://spotify.link/ttf-demo</code>.</p>
+      {% elif spotdl_official %}
+      <p>Catalogo spotDL in modalità API ufficiale; accesso secondo i permessi del tuo account. Solo file audio locali autorizzati. / spotDL official API catalog; access depends on your account permissions. Authorized local audio only.</p>
       {% elif preview_catalog %}
       <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.</p>
       {% endif %}
@@ -91,7 +93,7 @@
           <label><input id="catalogRefreshTags" type="checkbox" disabled> Aggiorna tag degli MP3 verificati (solo MP3 con riutilizzo) / Update verified MP3 tags (MP3 with reuse only)</label>
           <small>Ripeti l'esportazione con le stesse sorgenti per recuperare le uscite mancanti. Solo l’aggiornamento esplicito modifica i tag delle copie verificate. / Repeat with the same sources to recover missing outputs. Only explicit tag refresh modifies verified copies.</small>
           <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
-          <p>Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.</p>
+          <p>{% if spotdl_official %}Un MP3 per brano distinto, con URL Spotify o ISRC e durata coerente. / One MP3 per distinct track, with matching Spotify URL or ISRC and duration.{% else %}Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.{% endif %}</p>
           <details>
             <summary>Sorgenti online autorizzate / Authorized online sources</summary>
             <button id="commonsDiscoverBtn" class="input-action" type="button">Cerca sorgenti per ID / Find sources by ID</button>

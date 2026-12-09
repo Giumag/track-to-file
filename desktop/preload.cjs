@@ -8,4 +8,5 @@ contextBridge.exposeInMainWorld('trackToFileDesktop', {
 contextBridge.exposeInMainWorld('trackToFileLocal', {
   convert: format => ipcRenderer.invoke('ttf:convert-local', format),
   convertCatalog: (format, url, catalogUrl) => ipcRenderer.invoke('ttf:convert-catalog', format, url, catalogUrl),
+  convertCatalogOnline: (format, url, catalogUrl, sources) => ipcRenderer.invoke('ttf:convert-catalog', format, url, catalogUrl, sources),
 });

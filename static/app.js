@@ -350,6 +350,7 @@ function resetCatalogTracks() {
   catalogTracksController?.abort();
   $('catalogExport').classList.add('hidden');
   $('catalogExportStatus').textContent = '';
+  $('commonsSources').value = '';
   $('catalogTracks').classList.add('hidden');
   $('catalogTrackList').replaceChildren();
   $('catalogTracksStatus').textContent = '';
@@ -365,6 +366,7 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
   $('catalogTracksBtn').disabled = true;
   $('catalogExport').classList.add('hidden');
   $('catalogExportStatus').textContent = '';
+  $('commonsSources').value = '';
   $('catalogTrackList').replaceChildren();
   $('catalogTracksStatus').textContent = 'Caricamento… / Loading…';
   try {
@@ -389,21 +391,32 @@ if (previewCatalog) $('catalogTracksBtn').addEventListener('click', async () => 
   }
 });
 
-if (previewCatalog) $('catalogExportBtn').addEventListener('click', async () => {
+async function exportCatalog(online = false) {
   const preview = currentPreview;
   const url = urlInput.value.trim();
   if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
-  const button = $('catalogExportBtn');
-  button.disabled = true;
-  $('catalogExportStatus').textContent = 'Seleziona i file e conferma / Select files and confirm';
+  const sources = online ? $('commonsSources').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : null;
+  if (online && (!sources.length || sources.length > 20)) {
+    $('catalogExportStatus').textContent = 'Inserisci 1–20 link Commons / Enter 1–20 Commons links';
+    return;
+  }
+  const buttons = [$('catalogExportBtn'), $('commonsExportBtn')];
+  if (buttons.some(button => button.disabled)) return;
+  buttons.forEach(button => button.disabled = true);
+  $('catalogExportStatus').textContent = online ? 'Conferma sorgenti e destinazione / Confirm sources and destination' : 'Seleziona i file e conferma / Select files and confirm';
   try {
-    const result = await window.trackToFileLocal.convertCatalog($('catalogExportFormat').value, url, preview.catalog_url);
+    const format = $('catalogExportFormat').value;
+    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, preview.catalog_url, sources) : window.trackToFileLocal.convertCatalog(format, url, preview.catalog_url));
     if (currentPreview === preview && currentPreviewUrl === url)
       $('catalogExportStatus').textContent = ({done: 'Completato / Done', canceled: 'Annullato / Canceled', partial: 'Parziale / Partial', busy: 'In corso / Busy'})[result] || 'Errore / Error';
   } catch (error) {
     if (currentPreview === preview) $('catalogExportStatus').textContent = 'Errore / Error: ' + error.message;
-  } finally { button.disabled = false; }
-});
+  } finally { buttons.forEach(button => button.disabled = false); }
+}
+if (previewCatalog) {
+  $('catalogExportBtn').addEventListener('click', () => exportCatalog());
+  $('commonsExportBtn').addEventListener('click', () => exportCatalog(true));
+}
 
 function clearPreview() {
   resetCatalogTracks();

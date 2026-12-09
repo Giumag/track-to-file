@@ -3081,7 +3081,7 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
             if row.get("state") == "ready" and row.get("file_path") in by_path}
 
 
-def run_export(job_id, files, folder, fmt, ffmpeg):
+def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None):
     canceled = False
     try:
         for relative, path in files.items():
@@ -3101,6 +3101,12 @@ def run_export(job_id, files, folder, fmt, ffmpeg):
                 with exports_lock:
                     exports[job_id]["errors"].append(f"{path.name}: {exc}")
     finally:
+        if cleanup is not None:
+            try:
+                cleanup()
+            except OSError as exc:
+                with exports_lock:
+                    exports[job_id]["errors"].append(f"Temporary source cleanup: {exc}")
         with exports_lock:
             state = exports[job_id]
             state["status"] = "canceled" if canceled else ("done" if not state["errors"] else ("partial" if state["completed"] else "error"))
@@ -3150,17 +3156,22 @@ def api_export(job_id):
     return jsonify({"ok": True})
 
 
+def local_export_destination(raw_destination):
+    if not isinstance(raw_destination, str) or not Path(raw_destination).is_absolute():
+        raise ValueError("Select an absolute destination.")
+    destination = Path(raw_destination).resolve(strict=True)
+    if not destination.is_dir() or any(path_is_within(destination, root) for root in (BASE_DIR, DATA_ROOT)):
+        raise ValueError("Choose an existing folder outside application data.")
+    return destination
+
+
 def local_export_plan(payload):
     if not isinstance(payload, dict) or payload.get("format") not in AUDIO_FORMATS:
         raise ValueError("Invalid export format.")
     raw_files, raw_destination = payload.get("files"), payload.get("destination")
     if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= 500:
         raise ValueError("Select 1–500 MP3 files.")
-    if not isinstance(raw_destination, str) or not Path(raw_destination).is_absolute():
-        raise ValueError("Select an absolute destination.")
-    destination = Path(raw_destination).resolve(strict=True)
-    if not destination.is_dir() or any(path_is_within(destination, root) for root in (BASE_DIR, DATA_ROOT)):
-        raise ValueError("Choose an existing folder outside application data.")
+    destination = local_export_destination(raw_destination)
     files, seen, names = {}, set(), set()
     for raw in raw_files:
         if not isinstance(raw, str) or not Path(raw).is_absolute():
@@ -3227,29 +3238,76 @@ def catalog_export_files(manifest, sources):
             for index, row in enumerate(rows, 1)}
 
 
-def catalog_export_plan(payload):
+def catalog_manifest_for_selection(payload):
     from musicbrainz_preview import catalog_manifest
-    from mutagen import MutagenError
 
-    files, destination, fmt = local_export_plan(payload)
     url, expected = payload.get("url"), payload.get("catalog_url")
     if not isinstance(url, str) or not isinstance(expected, str) or not validate_spotify_input(url)[0]:
         raise ValueError("Invalid catalog selection.")
     preview = fetch_spotify_preview(url)
     if preview.get("catalog_url") != expected:
         raise ValueError("Catalog selection changed; refresh the track list.")
+    return catalog_manifest(preview)
+
+
+def catalog_export_plan(payload):
+    from mutagen import MutagenError
+
+    files, destination, fmt = local_export_plan(payload)
     try:
-        files = catalog_export_files(catalog_manifest(preview), files.values())
+        files = catalog_export_files(catalog_manifest_for_selection(payload), files.values())
     except (MutagenError, UnicodeError) as exc:
         raise ValueError("Unreadable audio or identity tags.") from exc
     return files, destination, fmt
+
+
+def run_catalog_online_export(payload, folder, fmt, ffmpeg):
+    from commons_audio import acquire
+
+    def canceled():
+        with exports_lock:
+            return exports[LOCAL_EXPORT_JOB].get("cancel_requested", False)
+
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix="ttf-commons-")
+        with temporary as temp:
+            if canceled():
+                raise InterruptedError("Acquisition canceled.")
+            manifest = catalog_manifest_for_selection(payload)
+            if len({row["recording_mbid"] for row in manifest["tracks"]}) != len(payload["commons_urls"]):
+                raise ValueError("Provide one Commons source per distinct recording.")
+            paths, evidence = acquire(payload["commons_urls"], Path(temp), canceled)
+            files = catalog_export_files(manifest, paths)
+            if canceled():
+                raise InterruptedError("Acquisition canceled.")
+            with (folder / "sources.json").open("x", encoding="utf-8") as output:
+                json.dump({"sources": evidence, "outputs": {str(Path(name).with_suffix("." + fmt)): path.name for name, path in files.items()},
+                           "catalog_url": payload["catalog_url"]}, output, indent=2)
+            with exports_lock:
+                exports[LOCAL_EXPORT_JOB].update(total=len(files), current="")
+            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup)
+    except Exception as exc:
+        with exports_lock:
+            state = exports[LOCAL_EXPORT_JOB]
+            state.update(status="canceled" if state.get("cancel_requested") or isinstance(exc, InterruptedError) else "error", current="")
+            if state["status"] == "error":
+                state["errors"].append(str(exc))
 
 
 @app.post("/api/local-export")
 def api_local_export():
     try:
         payload = request.get_json(silent=True)
-        files, destination, fmt = catalog_export_plan(payload) if DESKTOP_PREVIEW_CATALOG else local_export_plan(payload)
+        online = isinstance(payload, dict) and "commons_urls" in payload
+        if online:
+            from commons_audio import titles
+            if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload:
+                raise ValueError("Invalid online catalog export.")
+            titles(payload["commons_urls"])
+            destination = local_export_destination(payload.get("destination"))
+            fmt = payload["format"]
+        else:
+            files, destination, fmt = catalog_export_plan(payload) if DESKTOP_PREVIEW_CATALOG else local_export_plan(payload)
     except (ValueError, TypeError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
     ffmpeg = shutil.which("ffmpeg")
@@ -3263,8 +3321,9 @@ def api_local_export():
             folder.mkdir(exist_ok=False)
         except OSError as exc:
             return jsonify({"error": str(exc)}), 400
-        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, folder=str(folder), total=len(files), completed=0, errors=[], current="")
-        threading.Thread(target=run_export, args=(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg), daemon=True).start()
+        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, errors=[], current="Acquiring Commons audio" if online else "")
+        target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
+        threading.Thread(target=target, args=args, daemon=True).start()
     return jsonify({"ok": True})
 
 

@@ -103,3 +103,97 @@ fi
 grep -Fx 'PASS: worker uses persistent test profile' "$work/evidence/window.log"
 grep -Fx 'PASS: real Electron window, worker EOF and temporary cleanup on window close' "$work/evidence/window.log"
 echo 'PASS: relocated native bundle with embedded Python, source-built FFmpeg, actual spotDL audio pipeline and Electron window (no distribution)'
+
+# Test the real installation format on the native runner. Keep only evidence.
+unset TTF_SMOKE_SCREENSHOT TTF_SMOKE_PROFILE
+mkdir "$work/installed-profile"
+export TTF_SMOKE_PROFILE="$work/installed-profile"
+export TTF_SMOKE_SCREENSHOT="$work/evidence/installed-window.png"
+if [[ $platform == darwin ]]; then
+    # Copy from a read-only mounted DMG as an ordinary user. This does not
+    # validate Gatekeeper/notarization or interactive drag-and-drop.
+    mkdir "$work/dmg-content" "$work/dmg-mount" "$work/installed"
+    ditto "$bundle" "$work/dmg-content/Track to File.app"
+    ln -s /Applications "$work/dmg-content/Applications"
+    image="$work/Track-to-File-alpha-$arch.dmg"
+    hdiutil create -srcfolder "$work/dmg-content" -volname 'Track to File Alpha' -format UDZO "$image" > "$work/evidence/dmg-create.log"
+    hdiutil verify "$image" >> "$work/evidence/dmg-create.log"
+    shasum -a 256 "$image" > "$work/evidence/installer-sha256.txt"
+    hdiutil attach -readonly -nobrowse -mountpoint "$work/dmg-mount" "$image" > "$work/evidence/dmg-mount.log"
+    trap 'hdiutil detach "$work/dmg-mount"' EXIT
+    ditto "$work/dmg-mount/Track to File.app" "$work/installed/Track to File.app"
+    hdiutil detach "$work/dmg-mount" >> "$work/evidence/dmg-mount.log"
+    trap - EXIT
+    bundle="$work/installed/Track to File.app"
+    codesign --verify --deep --strict "$bundle"
+    resources="$bundle/Contents/Resources"
+    launcher="$bundle/Contents/MacOS/Electron"
+else
+    # AppImage is still a goal. On Ubuntu's restricted user-namespace
+    # configuration a normal FUSE mount cannot supply a root setuid helper.
+    # This internal .deb preserves the verified Chromium sandbox without
+    # disabling it, altering host security settings or adding maintainer scripts.
+    package=track-to-file-alpha
+    prefix=/opt/$package
+    command=/usr/bin/$package
+    [[ ! -e "$prefix" && ! -e "$command" ]]
+    if dpkg-query -W "$package" >/dev/null 2>&1; then
+        echo 'A pre-existing package is installed; refusing to replace it' >&2
+        exit 1
+    fi
+    mkdir -p "$work/deb/DEBIAN" "$work/deb/opt/$package" "$work/deb/usr/bin" "$work/deb/usr/share/applications"
+    cp -a --no-preserve=ownership "$bundle/." "$work/deb/opt/$package/"
+    chmod 4755 "$work/deb/opt/$package/chrome-sandbox"
+    cat > "$work/deb/DEBIAN/control" <<'CONTROL'
+Package: track-to-file-alpha
+Version: 0.1.0~alpha1
+Section: sound
+Priority: optional
+Architecture: amd64
+Maintainer: Track to File contributors
+Depends: libgtk-3-0t64, libnss3, libasound2t64, libgbm1, libxss1, libatk-bridge2.0-0t64, libdrm2, libxkbcommon0
+Description: Internal Track to File native runtime test candidate
+ Not cleared for distribution; intended only for the Ubuntu 24.04 CI runner.
+CONTROL
+    printf '%s\n' '#!/bin/sh' 'exec /opt/track-to-file-alpha/electron "$@"' > "$work/deb/usr/bin/$package"
+    chmod 755 "$work/deb/usr/bin/$package"
+    cat > "$work/deb/usr/share/applications/$package.desktop" <<'DESKTOP'
+[Desktop Entry]
+Type=Application
+Name=Track to File Alpha
+Exec=track-to-file-alpha
+Terminal=false
+Categories=AudioVideo;Audio;
+DESKTOP
+    image="$work/track-to-file-alpha_0.1.0~alpha1_amd64.deb"
+    dpkg-deb --root-owner-group --build "$work/deb" "$image" > "$work/evidence/deb-create.log"
+    shasum -a 256 "$image" > "$work/evidence/installer-sha256.txt"
+    trap 'sudo dpkg --remove "$package"' EXIT
+    sudo dpkg --install "$image" | tee "$work/evidence/install.log"
+    [[ $(stat -c '%u:%g:%a' "$prefix/chrome-sandbox") == 0:0:4755 ]]
+    [[ $(stat -c '%u:%g' "$prefix") == 0:0 && ! -w "$prefix" ]]
+    bundle="$prefix"
+    resources="$bundle/resources"
+    launcher="$command"
+fi
+export PATH="$resources/ffmpeg:/usr/bin:/bin"
+"$resources/python/bin/python3" -E -s "$resources/app/tests/spotdl_runtime_m2.py" 2>&1 | tee "$work/evidence/installed-catalog.log"
+"$resources/python/bin/python3" -E -s "$resources/app/tests/spotdl_runtime_m2.py" --audio-contract 2>&1 | tee "$work/evidence/installed-audio.log"
+if [[ $platform == linux ]]; then
+    xvfb-run -a "$launcher" --smoke --smoke-persistent-profile 2>&1 | tee "$work/evidence/installed-window.log"
+else
+    "$launcher" --smoke --smoke-persistent-profile 2>&1 | tee "$work/evidence/installed-window.log"
+fi
+grep -Fx 'PASS: worker uses persistent test profile' "$work/evidence/installed-window.log"
+grep -Fx 'PASS: real Electron window, worker EOF and temporary cleanup on window close' "$work/evidence/installed-window.log"
+printf '%s\n' 'user-owned sentinel' > "$TTF_SMOKE_PROFILE/unowned.txt"
+if [[ $platform == linux ]]; then
+    sudo dpkg --remove "$package" | tee "$work/evidence/uninstall.log"
+    trap - EXIT
+    [[ ! -e "$command" && ! -e "$prefix/electron" ]]
+else
+    rm -rf -- "$work/installed/Track to File.app"
+    [[ ! -e "$bundle" ]]
+fi
+grep -Fx 'user-owned sentinel' "$TTF_SMOKE_PROFILE/unowned.txt"
+echo "PASS: internal $platform $arch installer, installed runtime and audio pipeline, retained user data (no distribution)"

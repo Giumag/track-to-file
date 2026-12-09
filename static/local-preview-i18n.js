@@ -8,6 +8,7 @@ const italian = {
   'MP3 quality': 'Qualità MP3',
   'Auto · original': 'Auto · originale',
   'MP3 Auto: preserve the original bytes.': 'MP3 Auto: conserva i byte originali.',
+  'MP3 Auto: no audio re-encoding; catalog tags updated.': 'MP3 Auto: nessuna ricodifica audio; tag del catalogo aggiornati.',
   'MP3 re-encoding does not improve the source quality.': 'La ricodifica MP3 non migliora la qualità della sorgente.',
   'Lossless output does not restore audio quality lost in the MP3 source.': 'Un formato lossless non ripristina la qualità audio persa nel file MP3 di origine.',
   'Choose MP3 files…': 'Scegli file MP3…',

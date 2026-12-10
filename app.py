@@ -1001,14 +1001,13 @@ def migrate_existing_library_once() -> None:
 
 # Keep the original CLI commands, but supply the official Spotify settings only
 # inside the child. Credentials never become OS command-line arguments or files.
-OFFICIAL_CLI_BOOTSTRAP = """import json, sys
+OFFICIAL_CLI_BOOTSTRAP = """import json, runpy, sys
 client_id, client_secret, token = json.loads(sys.stdin.readline())
 sys.stdin.close()
 sys.argv = ['spotdl', *sys.argv[1:], '--use-official-api', '--no-cache', '--client-id', client_id, '--client-secret', client_secret]
 if token:
     sys.argv.extend(['--auth-token', token])
-from spotdl.console.entry_point import console_entry_point
-console_entry_point()
+runpy.run_module("spotdl", run_name="__main__")
 """
 
 
@@ -2206,10 +2205,12 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
             entity_type = preview["type"]
             spotify_url = preview["canonical_url"]
         except Exception as exc:
-            if DESKTOP_PREVIEW_CATALOG and isinstance(exc, SpotifyCatalogError) and exc.stop_download:
-                # The official service already denied this request. Do not retry
-                # with the CLI or query audio providers on a denied catalog.
-                raise
+            if DESKTOP_PREVIEW_CATALOG:
+                # Never turn an unconfirmed official catalog into a CLI retry
+                # or an audio-provider search. Keep the legacy fallback below.
+                if isinstance(exc, SpotifyCatalogError):
+                    raise
+                raise SpotifyCatalogError() from None
             entity_type = detect_spotify_type(spotify_url) or "music"
             fallback_id = canonical_spotify_key(spotify_url).rsplit("/", 1)[-1][:10]
             title = f"Spotify {entity_type} {fallback_id}"

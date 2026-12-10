@@ -27,3 +27,9 @@ Sources: https://www.electronjs.org/docs/latest/tutorial/security/ ; https://v2.
 ## ADR-004: Confirmed project identity and licensing (2026-12-08)
 
 Owner approved `Giumag/track-to-file`, Track to File, GPL-3.0-or-later, and confirmed rights to publish the original sources. Supersedes ADR-003's provisional name and approval gate. Trademark clearance and full third-party redistribution audit are still pending. The legacy baseline tag remains unchanged.
+
+## ADR-005: Desktop product and CI realignment (2026-12-10)
+
+Owner approved Windows-first incremental delivery using the existing Electron/Python/Flask architecture and original spotDL engine, with FFmpeg and Mutagen. Supersedes provisional architecture comparison and milestone sequencing in ADR-001/002; no competing framework spike or mandatory benchmark without a measured problem. Retain security, provenance, source authorization and parity gates. macOS follows Windows/core parity/UX; Linux and complementary catalogs are secondary. Update notification precedes any assisted update installation. No paid services without owner consent.
+
+Routine PR updates run baseline checks; expensive package/runtime/source-evidence workflows run at deliberate milestones or manual dispatch when available. This avoids cumulative PR path-filter rebuilds. Preserve existing job bodies, hashes and license/security gates, and record exact-SHA evidence before release. See [canonical roadmap/status](ROADMAP.md) for measured baseline, trigger limitations and acceptance. No source/runtime cache introduced until integrity and actual benefits can be verified.

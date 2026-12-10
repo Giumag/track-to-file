@@ -1,0 +1,122 @@
+name: Experimental audio FFmpeg source build
+on:
+  # Long-lived PR path filters match accumulated changes, not each push.
+  # Deliberate milestone events also work before this workflow reaches main.
+  pull_request:
+    types: [ready_for_review, reopened]
+  workflow_dispatch:
+    inputs:
+      retain_tested_installer:
+        description: 'Retain the tested unsigned alpha and corresponding sources (only after redistribution review)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  release-sources:
+    if: github.event_name == 'workflow_dispatch' && inputs.retain_tested_installer
+    uses: ./.github/workflows/alpha-release-evidence.yml
+  windows-audio-ffmpeg:
+    needs: release-sources
+    if: ${{ !cancelled() && (needs.release-sources.result == 'success' || needs.release-sources.result == 'skipped') }}
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.11'
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: UCRT64
+          update: true
+          cache: false
+          install: >-
+            make curl gnupg tar gzip xz diffutils
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm
+      - name: Build signed-source audio candidate
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          bash desktop/build-audio-ffmpeg.sh "$(cygpath -u "$RUNNER_TEMP")/ttf-audio-ffmpeg" 2>&1 | tee "$(cygpath -u "$RUNNER_TEMP")/ttf-audio-build.log"
+      - name: Native Windows conversion regressions without toolchain PATH
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'ttf-audio-ffmpeg'
+          $python = Join-Path $env:pythonLocation 'python.exe'
+          & $python -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r desktop/windows-preview-requirements.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Wheel installation failed' }
+          $env:PATH = "$root;$env:SystemRoot\System32;$env:SystemRoot"
+          $env:PYTHONPATH = $env:GITHUB_WORKSPACE
+          Start-Transcript -Path (Join-Path $root 'evidence/native-tests.log')
+          try {
+            & (Join-Path $root 'ffmpeg.exe') -version
+            if ($LASTEXITCODE -ne 0) { throw 'Native FFmpeg startup failed' }
+            & (Join-Path $root 'ffmpeg.exe') -protocols
+            if ($LASTEXITCODE -ne 0) { throw 'Protocol inventory failed' }
+            & $python desktop/windows-preview-formats.py
+            if ($LASTEXITCODE -ne 0) { throw 'Six-format conversion failed' }
+            & $python tests/test_v37.py
+            if ($LASTEXITCODE -ne 0) { throw 'v3.7 regression failed' }
+            & $python tests/test_m2_local_export.py
+            if ($LASTEXITCODE -ne 0) { throw 'Local export regression failed' }
+            Write-Host 'PASS: source-built candidate Windows conversion regressions'
+          } finally { Stop-Transcript }
+      - name: Assemble and smoke-test the source-built Windows preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'ttf audio preview'
+          $candidate = Join-Path $env:RUNNER_TEMP 'ttf-audio-ffmpeg'
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-audio-preview.log')
+          try { & ./desktop/windows-preview.ps1 -BuildRoot $root -AudioCandidateRoot $candidate } finally { Stop-Transcript }
+      - name: Build and test internal Windows alpha installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-alpha-installer.log')
+          try { & ./desktop/windows-alpha-smoke.ps1 -BuildRoot (Join-Path $env:RUNNER_TEMP 'ttf audio preview') } finally { Stop-Transcript }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: audio-ffmpeg-build-evidence
+          path: |
+            ${{ runner.temp }}/ttf-audio-build.log
+            ${{ runner.temp }}/ttf-audio-preview.log
+            ${{ runner.temp }}/ttf-alpha-installer.log
+            ${{ runner.temp }}/ttf audio preview/install.log
+            ${{ runner.temp }}/ttf audio preview/uninstall.log
+            ${{ runner.temp }}/ttf audio preview/installed-window.png
+            ${{ runner.temp }}/ttf audio preview/installed-window.log
+            ${{ runner.temp }}/ttf audio preview/installed-window-stderr.log
+            ${{ runner.temp }}/ttf audio preview/window.png
+            ${{ runner.temp }}/ttf audio preview/local-window.png
+            ${{ runner.temp }}/ttf audio preview/window.log
+            ${{ runner.temp }}/ttf audio preview/window-stderr.log
+            ${{ runner.temp }}/ttf audio preview/local-menu.log
+            ${{ runner.temp }}/ttf audio preview/local-menu-stderr.log
+            ${{ runner.temp }}/ttf audio preview/wheel-report.json
+            ${{ runner.temp }}/ttf audio preview/wheel-notices.json
+            ${{ runner.temp }}/ttf audio preview/Track-to-File-alpha-corresponding-sources.zip
+            ${{ runner.temp }}/ttf-audio-ffmpeg/evidence/
+            ${{ runner.temp }}/ttf-audio-ffmpeg/sources/
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retain tested unsigned installer and matching source kit
+        if: ${{ success() && github.event_name == 'workflow_dispatch' && inputs.retain_tested_installer && needs.release-sources.result == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: windows-x64-offline-alpha-candidate
+          path: |
+            ${{ runner.temp }}/ttf audio preview/installer/Track-to-File-0.1.0-alpha.1-windows-x64.exe
+            ${{ runner.temp }}/ttf audio preview/Track-to-File-alpha-corresponding-sources.zip
+            ${{ runner.temp }}/ttf audio preview/alpha-SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 7

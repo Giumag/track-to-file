@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import os
 import shutil
 import subprocess
 import uuid
 from pathlib import Path
 
+MP3_BITRATES = ('auto', '128k', '192k', '256k', '320k')
 AUDIO_FORMATS = {
+    'mp3': ['-c:a', 'libmp3lame'],
     'wav': ['-c:a', 'pcm_s16le'],
     'flac': ['-c:a', 'flac', '-compression_level', '3', '-sample_fmt', 's16'],
     'm4a': ['-c:a', 'aac', '-b:a', '256k'],
@@ -16,6 +19,12 @@ AUDIO_FORMATS = {
     'ogg': ['-c:a', 'libvorbis', '-q:a', '6'],
     'aiff': ['-c:a', 'pcm_s16be'],
 }
+
+
+def validate_export_bitrate(fmt, bitrate='auto'):
+    if not isinstance(bitrate, str) or bitrate not in MP3_BITRATES or (fmt != 'mp3' and bitrate != 'auto'):
+        raise ValueError('Invalid MP3 bitrate for output format.')
+    return bitrate
 
 
 def find_ffmpeg() -> str | None:
@@ -32,7 +41,7 @@ def find_ffmpeg() -> str | None:
     return None
 
 
-def preserve_tags(source: Path, target: Path, fmt: str) -> None:
+def preserve_tags(source: Path, target: Path, fmt: str, metadata=None) -> None:
     """Copy core ID3 metadata and artwork into native container tags."""
     from mutagen import File
     from mutagen.id3 import ID3, ID3NoHeaderError
@@ -41,12 +50,19 @@ def preserve_tags(source: Path, target: Path, fmt: str) -> None:
     try:
         tags = ID3(source)
     except ID3NoHeaderError:
-        return
+        if metadata is None:
+            return
+        tags = ID3()
+    if metadata is not None:
+        apply_text_tags(tags, metadata)
     audio = File(target)
     if audio is None:
         raise ValueError('Formato esportato non leggibile')
     if audio.tags is None:
         audio.add_tags()
+    if fmt == 'mp3':
+        tags.save(target)
+        return
     if fmt in {'wav', 'aiff'}:
         for frame in tags.values():
             audio.tags.add(frame)
@@ -93,10 +109,11 @@ def preserve_tags(source: Path, target: Path, fmt: str) -> None:
     audio.save()
 
 
-def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str) -> None:
+def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str, bitrate='auto', metadata=None) -> None:
     """Encode a single file, verify it, then publish it without overwrite."""
     if fmt not in AUDIO_FORMATS or target.suffix.lower() != '.' + fmt:
         raise ValueError('Formato non supportato')
+    validate_export_bitrate(fmt, bitrate)
     if source.suffix.lower() != '.mp3' or not source.is_file():
         raise ValueError('MP3 di origine non disponibile')
     if target.exists():
@@ -109,17 +126,31 @@ def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     temp = target.with_name(f'.{uuid.uuid4().hex}.{fmt}')
     try:
-        result = subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', '-n',
-            '-protocol_whitelist', 'file,pipe', '-i', str(source.resolve()), '-map', '0:a:0',
-            '-map_metadata', '0', '-vn', '-threads', '1', *AUDIO_FORMATS[fmt], str(temp)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
-            timeout=600, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-        if result.returncode:
-            raise RuntimeError((result.stderr or 'FFmpeg non ha completato la conversione')[-500:])
-        preserve_tags(source, temp, fmt)
+        if fmt == 'mp3' and bitrate == 'auto':
+            # Keep the original encoded audio and tags, without a lossy generation.
+            with source.open('rb') as src, temp.open('xb') as dst:
+                shutil.copyfileobj(src, dst, length=1024*1024)
+        else:
+            options = AUDIO_FORMATS[fmt].copy()
+            if fmt == 'mp3':
+                options += ['-b:a', bitrate]
+                # MPEG-1 rates are needed for the complete 128–320 kbps range.
+                if original.info.sample_rate < 32000:
+                    options += ['-ar', '44100']
+            result = subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin', '-n',
+                '-protocol_whitelist', 'file,pipe', '-i', str(source.resolve()), '-map', '0:a:0',
+                '-map_metadata', '0', '-vn', '-threads', '1', *options, str(temp)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace',
+                timeout=600, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+            if result.returncode:
+                raise RuntimeError((result.stderr or 'FFmpeg non ha completato la conversione')[-500:])
+        if fmt != 'mp3' or bitrate != 'auto' or metadata is not None:
+            preserve_tags(source, temp, fmt, metadata)
         audio = File(temp)
         if audio is None or not audio.info or audio.info.length <= 0 or abs(audio.info.length-original.info.length) > 0.75:
             raise ValueError('Durata esportata non coerente con l’originale')
+        if fmt == 'mp3' and bitrate != 'auto' and abs(audio.info.bitrate - int(bitrate[:-1])*1000) > 1000:
+            raise ValueError('Encoded MP3 bitrate does not match the selected setting.')
         # The export directory is private to this operation. Use exclusive
         # creation even if an external user creates the destination meanwhile.
         try:
@@ -138,39 +169,60 @@ def export_audio(source: Path, target: Path, fmt: str, ffmpeg: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def refresh_mp3_tags(path: Path, song: dict) -> None:
+def apply_text_tags(tags, song):
+    from mutagen.id3 import TIT2, TPE1, TPE2, TALB, TRCK, TPOS, TDRC, TCON, TSRC
+    def put(cls, value):
+        if value is not None and value != '' and value != []:
+            tags.setall(cls.__name__, [cls(encoding=3, text=value if isinstance(value, list) else [str(value)])])
+    def number(n, total):
+        return f'{n}/{total}' if n and total else str(n) if n else None
+    put(TIT2, song.get('name'))
+    put(TPE1, song.get('artists') or song.get('artist'))
+    put(TPE2, song.get('album_artist'))
+    put(TALB, song.get('album_name'))
+    put(TRCK, number(song.get('track_number'), song.get('tracks_count')))
+    put(TPOS, number(song.get('disc_number'), song.get('disc_count')))
+    put(TDRC, song.get('date') or song.get('year'))
+    put(TCON, song.get('genres'))
+    put(TSRC, song.get('isrc'))
+    if song.get('spotify_manifest_url'):
+        from mutagen.id3 import WOAS
+        tags.setall('WOAS', [WOAS(url=song['spotify_manifest_url'])])
+
+
+def refresh_mp3_tags(path: Path, song: dict, *, expected_sha256=None, ffmpeg=None) -> str | None:
     """Refresh text tags on a verified MP3, never invoke a downloader or move a duplicate."""
     from mutagen.id3 import ID3, TIT2, TPE1, TPE2, TALB, TRCK, TPOS, TDRC, TCON, TSRC, APIC
     from mutagen.mp3 import MP3
     from urllib.parse import urlparse
     from urllib.request import urlopen
+    def digest(file):
+        with file.open('rb') as handle:
+            return hashlib.file_digest(handle, 'sha256').hexdigest()
+    def audio_hash(file):
+        return subprocess.check_output([ffmpeg, '-v', 'error', '-nostdin', '-protocol_whitelist', 'file,pipe',
+            '-i', str(file), '-map', '0:a:0', '-c:a', 'copy', '-f', 'hash', '-'],
+            stderr=subprocess.PIPE, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
     before = path.stat()
+    if expected_sha256 is not None and (not ffmpeg or path.resolve() != path or digest(path) != expected_sha256):
+        raise ValueError('Verified MP3 changed before tag refresh.')
     temp = path.with_name(f'.{uuid.uuid4().hex}.tmp')
     try:
         shutil.copy2(path, temp)
+        if expected_sha256 is not None:
+            if digest(temp) != expected_sha256:
+                raise ValueError('Verified MP3 changed during copy.')
+            encoded = audio_hash(temp)
         audio = MP3(temp)
         if audio.tags is None:
             audio.add_tags()
         tags = audio.tags
-        def put(cls, value):
-            if value is not None and value != '' and value != []:
-                tags.setall(cls.__name__, [cls(encoding=3, text=value if isinstance(value, list) else [str(value)])])
-        def number(n, total):
-            return f'{n}/{total}' if n and total else str(n) if n else None
-        put(TIT2, song.get('name'))
-        put(TPE1, song.get('artists') or song.get('artist'))
-        put(TPE2, song.get('album_artist'))
-        put(TALB, song.get('album_name'))
-        put(TRCK, number(song.get('track_number'), song.get('tracks_count')))
-        put(TPOS, number(song.get('disc_number'), song.get('disc_count')))
-        put(TDRC, song.get('date') or song.get('year'))
-        put(TCON, song.get('genres'))
-        put(TSRC, song.get('isrc'))
+        apply_text_tags(tags, song)
         # Preserve source identity, comments and all existing artwork unless a
         # Spotify CDN image is successfully retrieved and recognized.
         cover_url = str(song.get('cover_url') or '')
         parsed = urlparse(cover_url)
-        if parsed.scheme == 'https' and parsed.hostname in {'i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com'}:
+        if expected_sha256 is None and parsed.scheme == 'https' and parsed.hostname in {'i.scdn.co', 'mosaic.scdn.co', 'image-cdn-ak.spotifycdn.com'}:
             try:
                 with urlopen(cover_url, timeout=8) as response:
                     image = response.read(8 * 1024 * 1024 + 1)
@@ -184,9 +236,13 @@ def refresh_mp3_tags(path: Path, song: dict) -> None:
         checked = MP3(temp)
         if abs(checked.info.length - audio.info.length) > 0.1:
             raise ValueError('Durata cambiata durante l’aggiornamento dei tag')
+        if expected_sha256 is not None and (audio_hash(temp) != encoded or path.resolve() != path or digest(path) != expected_sha256):
+            raise ValueError('Audio or verified MP3 changed; tags not published.')
         after = path.stat()
-        if (before.st_mtime_ns, before.st_size) != (after.st_mtime_ns, after.st_size):
+        if (before.st_dev, before.st_ino, before.st_mtime_ns, before.st_size) != (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_size):
             raise RuntimeError('File modificato durante l’aggiornamento; originale preservato')
+        updated_digest = digest(temp) if expected_sha256 is not None else None
         os.replace(temp, path)
+        return updated_digest
     finally:
         temp.unlink(missing_ok=True)

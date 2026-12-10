@@ -3,9 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   offline-linux:
     runs-on: ubuntu-24.04
@@ -38,6 +42,11 @@ jobs:
         run: |
           python -m compileall -q app.py audio_export.py bootstrap.py track_matcher.py tests
           node --check static/app.js
+          node --check desktop/main.cjs
+          node --check desktop/preload.cjs
+          node --check static/local-preview.js
+          node --check desktop/local_menu_smoke.cjs
+          node --check desktop/catalog_smoke.cjs
           bash -n START.command REPAIR.command
       - name: Original tests and new local security checks
         run: |
@@ -45,6 +54,77 @@ jobs:
           for test in tests/test_*.py tests/browser_smoke_v36.py tests/http_smoke_m1.py; do
             python "$test"
           done
+      - name: Real Electron read-only desktop smoke (Linux x64)
+        run: |
+          set -euo pipefail
+          asset=electron-v45.6.1-linux-x64.zip
+          base=https://github.com/electron/electron/releases/download/v45.6.1
+          mkdir -p "$RUNNER_TEMP/ttf-electron"
+          cd "$RUNNER_TEMP/ttf-electron"
+          curl --fail --location --retry 2 -O "$base/$asset"
+          curl --fail --location --retry 2 -O "$base/SHASUMS256.txt"
+          # Accept text/binary checksum notation; require one exact asset entry.
+          awk -v asset="$asset" '
+            { sub(/\r$/, "") }
+            $2 == asset || $2 == "*" asset {
+              count++
+              if (NF != 2 || length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/) exit 1
+              print $1 "  " asset
+            }
+            END { if (count != 1) exit 1 }
+          ' SHASUMS256.txt | sha256sum --strict -c -
+          unzip -q "$asset"
+          # Ubuntu hosted runner: configure only the verified Chromium helper.
+          # Electron itself still runs as the unprivileged runner user.
+          test -f chrome-sandbox
+          test ! -L chrome-sandbox
+          sudo chown root:root -- chrome-sandbox
+          sudo chmod 4755 -- chrome-sandbox
+          test "$(stat -c '%u:%g:%a' chrome-sandbox)" = '0:0:4755'
+          cd "$GITHUB_WORKSPACE"
+          export TTF_PYTHON="$(command -v python)"
+          export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-smoke.png"
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke
+          TTF_SMOKE_SCREENSHOT= timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-preview
+          # An unexpected worker exit must close Electron with a failure status and clean scratch.
+          crash_status=0
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-worker-crash > "$RUNNER_TEMP/ttf-worker-crash.log" 2>&1 || crash_status=$?
+          cat "$RUNNER_TEMP/ttf-worker-crash.log"
+          test "$crash_status" -eq 1
+          grep -Fx 'PASS: unexpected worker exit cleaned temporary state' "$RUNNER_TEMP/ttf-worker-crash.log"
+          # Real UI export and graceful drain; synthetic audio only.
+          TTF_SMOKE_SCREENSHOT= timeout 90s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-export 2>&1 | tee "$RUNNER_TEMP/ttf-export-smoke.log"
+          grep -Fx 'PASS: export batch drained on window close; temporary cleanup' "$RUNNER_TEMP/ttf-export-smoke.log"
+          TTF_SMOKE_SCREENSHOT= timeout 90s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-local-menu 2>&1 | tee "$RUNNER_TEMP/ttf-local-menu.log"
+          grep -Fx 'PASS: native local menu accepted export drained on close; retained outputs and original hashes verified' "$RUNNER_TEMP/ttf-local-menu.log"
+          TTF_SMOKE_SCREENSHOT= timeout 90s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-catalog
+          # Two launches of the local preview on a disposable persistent profile.
+          export TTF_SMOKE_PROFILE="$(mktemp -d "$RUNNER_TEMP/ttf-profile.XXXXXX")"
+          export TTF_SMOKE_SCREENSHOT=
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-persistent-profile 2>&1 | tee "$RUNNER_TEMP/ttf-persistent-profile.log"
+          test -d "$TTF_SMOKE_PROFILE/.runtime/jobs"
+          printf '%s\n' 'keep across restart' > "$TTF_SMOKE_PROFILE/.runtime/persistence-sentinel"
+          timeout 45s xvfb-run -a "$RUNNER_TEMP/ttf-electron/electron" desktop/main.cjs --smoke --smoke-persistent-profile 2>&1 | tee -a "$RUNNER_TEMP/ttf-persistent-profile.log"
+          test "$(cat "$TTF_SMOKE_PROFILE/.runtime/persistence-sentinel")" = 'keep across restart'
+          test "$(grep -Fxc 'PASS: worker uses persistent test profile' "$RUNNER_TEMP/ttf-persistent-profile.log")" = 2
+          test "$(grep -Fxc 'PASS: real Electron window, worker EOF and temporary cleanup on window close' "$RUNNER_TEMP/ttf-persistent-profile.log")" = 2
+          echo 'PASS: persistent profile retained across two clean launches' | tee -a "$RUNNER_TEMP/ttf-persistent-profile.log"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        with:
+          name: desktop-smoke-linux-x64
+          path: |
+            ${{ runner.temp }}/ttf-electron-smoke.png
+            ${{ runner.temp }}/ttf-export-smoke.log
+            ${{ runner.temp }}/ttf-local-menu.log
+            ${{ runner.temp }}/ttf-persistent-profile.log
+          if-no-files-found: error
+          retention-days: 7
+      - name: Live public metadata and CC0 transport probes (separate evidence)
+        if: github.event_name == 'workflow_dispatch' || github.event.action == 'ready_for_review' || github.event.action == 'reopened'
+        run: |
+          python tests/test_m2_musicbrainz_preview.py --live
+          python tests/test_m2_catalog_manifest.py --live
+          python tests/test_m2_commons_audio.py --live
   native-instance-lock:
     strategy:
       fail-fast: false
@@ -63,3 +143,158 @@ jobs:
         run: python tests/test_m1_instance_lock.py
       - name: Native provider environment and paths
         run: python tests/test_m1_provider_environment.py
+  desktop-windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install worker dependencies
+        run: |
+          python -m pip install -r requirements-ci.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m pip check
+      - name: Verified Electron Windows x64 window smoke
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:RUNNER_ARCH -ne 'X64') { throw 'Expected x64 Windows runner' }
+          $asset = 'electron-v45.6.1-win32-x64.zip'
+          $base = 'https://github.com/electron/electron/releases/download/v45.6.1'
+          $runtime = Join-Path $env:RUNNER_TEMP 'ttf-electron'
+          New-Item -ItemType Directory -Path $runtime | Out-Null
+          $archive = Join-Path $runtime $asset
+          Invoke-WebRequest "$base/$asset" -OutFile $archive
+          $manifest = Join-Path $runtime 'SHASUMS256.txt'
+          Invoke-WebRequest "$base/SHASUMS256.txt" -OutFile $manifest
+          $pattern = '^([a-fA-F0-9]{64})\s+\*?' + [regex]::Escape($asset) + '$'
+          $entries = @(Get-Content -LiteralPath $manifest -Encoding utf8 | ForEach-Object { if ($_ -cmatch $pattern) { $Matches[1] } })
+          if ($entries.Count -ne 1) { throw "Expected one checksum entry; found $($entries.Count)" }
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash
+          if ($actual -ne $entries[0]) { throw "Electron SHA256 mismatch: expected $($entries[0]); actual $actual" }
+          Write-Host "Verified Electron SHA256: $actual"
+          Expand-Archive -LiteralPath $archive -DestinationPath $runtime
+          $env:TTF_PYTHON = (Get-Command python).Source
+          $env:TTF_SMOKE_SCREENSHOT = Join-Path $env:RUNNER_TEMP 'ttf-electron-windows.png'
+          $stdout = Join-Path $env:RUNNER_TEMP 'ttf-windows-smoke.log'
+          $stderr = Join-Path $env:RUNNER_TEMP 'ttf-windows-stderr.log'
+          $process = Start-Process -FilePath (Join-Path $runtime 'electron.exe') -ArgumentList @('desktop/main.cjs', '--smoke') -WorkingDirectory $env:GITHUB_WORKSPACE -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru -Wait
+          Get-Content $stdout
+          Get-Content $stderr
+          if ($process.ExitCode -ne 0) { throw "Electron smoke exited $($process.ExitCode)" }
+          if (-not (Select-String -LiteralPath $stdout -SimpleMatch 'PASS: real Electron window, worker EOF and temporary cleanup on window close' -Quiet)) { throw 'Missing shutdown assertion' }
+          if (-not (Test-Path -LiteralPath $env:TTF_SMOKE_SCREENSHOT)) { throw 'Missing screenshot' }
+          if ((Get-Item -LiteralPath $env:TTF_SMOKE_SCREENSHOT).Length -le 0) { throw 'Empty screenshot' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: desktop-smoke-windows-x64
+          path: |
+            ${{ runner.temp }}/ttf-electron-windows.png
+            ${{ runner.temp }}/ttf-windows-smoke.log
+            ${{ runner.temp }}/ttf-windows-stderr.log
+          if-no-files-found: warn
+          retention-days: 7
+  desktop-macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: macos-15, arch: arm64, runner_arch: ARM64}
+          - {os: macos-15-intel, arch: x64, runner_arch: X64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install worker dependencies
+        run: |
+          python -m pip install -r requirements-ci.txt
+          python -m pip check
+      - name: Verified Electron macOS window smoke
+        shell: bash
+        env:
+          EXPECTED_ARCH: ${{ matrix.runner_arch }}
+          ELECTRON_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = "$EXPECTED_ARCH"
+          asset="electron-v45.6.1-darwin-$ELECTRON_ARCH.zip"
+          base=https://github.com/electron/electron/releases/download/v45.6.1
+          runtime="$RUNNER_TEMP/ttf-electron"
+          mkdir -p "$runtime"
+          cd "$runtime"
+          curl --fail --location --retry 2 -O "$base/$asset"
+          curl --fail --location --retry 2 -O "$base/SHASUMS256.txt"
+          awk -v asset="$asset" '
+            { sub(/\r$/, "") }
+            $2 == asset || $2 == "*" asset {
+              count++
+              if (NF != 2 || length($1) != 64 || $1 !~ /^[[:xdigit:]]+$/) exit 1
+              print $1 "  " asset
+            }
+            END { if (count != 1) exit 1 }
+          ' SHASUMS256.txt | shasum -a 256 -c -
+          ditto -x -k "$asset" "$runtime"
+          cd "$GITHUB_WORKSPACE"
+          export TTF_PYTHON="$(command -v python)"
+          export TTF_SMOKE_SCREENSHOT="$RUNNER_TEMP/ttf-electron-macos.png"
+          "$runtime/Electron.app/Contents/MacOS/Electron" desktop/main.cjs --smoke 2>&1 | tee "$RUNNER_TEMP/ttf-macos-smoke.log"
+          grep -Fx 'PASS: real Electron window, worker EOF and temporary cleanup on window close' "$RUNNER_TEMP/ttf-macos-smoke.log"
+          test -s "$TTF_SMOKE_SCREENSHOT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: desktop-smoke-macos-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/ttf-electron-macos.png
+            ${{ runner.temp }}/ttf-macos-smoke.log
+          if-no-files-found: warn
+          retention-days: 7
+  windows-preview:
+    # Full packaging remains a milestone gate, not a per-push regression.
+    if: github.event_name == 'workflow_dispatch' || github.event.action == 'ready_for_review' || github.event.action == 'reopened'
+    runs-on: windows-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.11'
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+      - name: Assemble and test local-only Windows preview
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'ttf preview experiment'
+          Start-Transcript -Path (Join-Path $env:RUNNER_TEMP 'ttf-preview.log')
+          try { & ./desktop/windows-preview.ps1 -BuildRoot $root } finally { Stop-Transcript }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0
+        if: always()
+        with:
+          name: windows-preview-evidence-only
+          path: |
+            ${{ runner.temp }}/ttf-preview.log
+            ${{ runner.temp }}/ttf preview experiment/window.png
+            ${{ runner.temp }}/ttf preview experiment/local-window.png
+            ${{ runner.temp }}/ttf preview experiment/ffmpeg-README.txt
+            ${{ runner.temp }}/ttf preview experiment/ffmpeg-LICENSE
+            ${{ runner.temp }}/ttf preview experiment/window.log
+            ${{ runner.temp }}/ttf preview experiment/window-stderr.log
+            ${{ runner.temp }}/ttf preview experiment/local-menu.log
+            ${{ runner.temp }}/ttf preview experiment/local-menu-stderr.log
+            ${{ runner.temp }}/ttf preview experiment/wheel-report.json
+          if-no-files-found: warn
+          retention-days: 7

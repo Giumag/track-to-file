@@ -4,6 +4,7 @@ import concurrent.futures
 import hashlib
 import hmac
 import json
+import math
 import os
 import re
 import shutil
@@ -29,10 +30,11 @@ from flask import Flask, jsonify, render_template, request, send_file, send_from
 from waitress import serve
 
 from track_matcher import score_candidate, normalize_text
-from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags
+from audio_export import AUDIO_FORMATS, find_ffmpeg, export_audio, refresh_mp3_tags, validate_export_bitrate
 from user_state import desktop_data_root, import_legacy_index
 from instance_lock import acquire_instance_lock
 from provider_environment import prepare_provider_environment, expand_host_path, expand_host_user
+from spotdl_catalog import SpotifyCatalogError
 from spotify_links import (SpotifyLinkError, SHORT_HOST, is_music_url, normalize_spotify_http,
                            open_oembed as urlopen, resolve_short_link)
 
@@ -48,6 +50,25 @@ def session_request_allowed(expected: str | None, supplied: str | None) -> bool:
         return True  # Legacy browser launcher only; not an authenticated boundary.
     return isinstance(supplied, str) and bool(re.fullmatch(r"[0-9a-f]{64}", supplied)) and hmac.compare_digest(expected, supplied)
 
+
+# Desktop spike: only explicit export modes permit mutations.
+DESKTOP_SPIKE = os.environ.pop("TTF_DESKTOP_SPIKE", None)
+if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test", "local-export", "preview-fixture", "preview-catalog"} or SESSION_TOKEN is None):
+    raise RuntimeError("Invalid desktop spike configuration.")
+
+DESKTOP_PREVIEW_FIXTURE = DESKTOP_SPIKE == "preview-fixture"
+DESKTOP_PREVIEW_CATALOG = DESKTOP_SPIKE == "preview-catalog"
+DESKTOP_DEVELOPER_SPOTIFY = os.environ.pop("TTF_DEVELOPER_SPOTIFY", "") == "1"
+_spotdl_credentials = tuple(os.environ.pop(name, "") for name in (
+    "TTF_SPOTIFY_CLIENT_ID", "TTF_SPOTIFY_CLIENT_SECRET", "TTF_SPOTIFY_ACCESS_TOKEN"))
+SPOTDL_OFFICIAL = DESKTOP_PREVIEW_CATALOG and all(_spotdl_credentials[:2])
+DESKTOP_EXPORT_TEST = DESKTOP_SPIKE == "export-test"
+DESKTOP_FIXTURE_JOB = "deca0de00001"
+DESKTOP_LOCAL_EXPORT = DESKTOP_SPIKE == "local-export"
+LOCAL_EXPORT_TOKEN = os.environ.pop("TTF_LOCAL_EXPORT_TOKEN", None)
+if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and (not LOCAL_EXPORT_TOKEN or not re.fullmatch(r"[0-9a-f]{64}", LOCAL_EXPORT_TOKEN) or LOCAL_EXPORT_TOKEN == SESSION_TOKEN):
+    raise RuntimeError("Invalid local export capability.")
+LOCAL_EXPORT_JOB = "local-export"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_ROOT = desktop_data_root(BASE_DIR, home=Path.home(), platform=sys.platform, environ=os.environ) if SESSION_TOKEN is not None else BASE_DIR
@@ -117,6 +138,31 @@ def reject_external_requests():
     if not session_request_allowed(SESSION_TOKEN, request.headers.get(SESSION_HEADER)):
         return jsonify({"error": "Sessione non autorizzata."}), 403
 
+    if request.path in {"/api/local-export", "/api/local-export/cancel", "/api/local-export/library", "/api/local-export/folder", "/api/local-export/spotify-config"}:
+        if (DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG) and LOCAL_EXPORT_TOKEN and session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")):
+            return None
+        return jsonify({"error": "Local export is restricted to the desktop parent."}), 403
+    if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
+        # The renderer can poll its own job; mutations require the native parent.
+        if request.method == "GET" and re.fullmatch(r"/api/status/[a-f0-9]{12}", request.path):
+            return None
+        if request.method == "POST" and (request.path == "/api/start" or re.fullmatch(r"/api/(cancel|open-folder)/[a-f0-9]{12}", request.path)):
+            if session_request_allowed(LOCAL_EXPORT_TOKEN, request.headers.get("X-Track-To-File-Local-Export")) and LOCAL_EXPORT_TOKEN:
+                return None
+            return jsonify({"error": "Download requires the desktop parent."}), 403
+    if DESKTOP_EXPORT_TEST and (
+        (request.method == "GET" and request.path == f"/api/status/{DESKTOP_FIXTURE_JOB}")
+        or (request.method in {"GET", "POST"} and request.path == f"/api/export/{DESKTOP_FIXTURE_JOB}")
+    ):
+        return None
+    if (DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG) and request.method == "POST" and request.path == "/api/preview":
+        return None
+    if DESKTOP_SPIKE and not (
+        request.method in {"GET", "HEAD"}
+        and (request.path in {"/", "/api/system", "/api/library"} or request.path.startswith("/static/"))
+    ):
+        return jsonify({"error": "Desktop prototype: read-only / prototipo in sola lettura."}), 403
+
 jobs: dict[str, dict[str, Any]] = {}
 jobs_lock = threading.Lock()
 index_lock = threading.Lock()
@@ -155,6 +201,10 @@ def safe_job(job_id: str) -> dict[str, Any] | None:
 
 
 def add_log(job_id: str, line: str) -> None:
+    if DESKTOP_PREVIEW_CATALOG:
+        for value in _spotdl_credentials:
+            if value:
+                line = line.replace(value, "[redacted]")
     line = line.rstrip("\r\n")
     if not line:
         return
@@ -233,7 +283,7 @@ def safe_folder_name(name: str) -> str:
     name = re.sub(r"\s+", " ", name).strip(" .")
     if not name:
         name = "Spotify download"
-    if name.upper() in WINDOWS_RESERVED_NAMES:
+    if name.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
         name = f"_{name}"
     return name[:120].rstrip(" .") or "Spotify download"
 
@@ -286,11 +336,14 @@ def path_is_within(path: Path, parent: Path) -> bool:
 
 
 def normalize_destination_root(value: str | None, *, create: bool = False) -> Path:
-    raw = str(value or "").strip()
+    raw = str(value or "")
+    if not DESKTOP_PREVIEW_CATALOG or not Path(raw).is_absolute():
+        raw = raw.strip()
     if not raw:
         path = DOWNLOAD_ROOT
     else:
-        expanded = expand_host_path(raw, HOST_HOME, HOST_ENV) if HOST_ENV is not None else os.path.expandvars(os.path.expanduser(raw))
+        # A native picker returns a literal absolute path, not shell syntax.
+        expanded = raw if DESKTOP_PREVIEW_CATALOG and Path(raw).is_absolute() else (expand_host_path(raw, HOST_HOME, HOST_ENV) if HOST_ENV is not None else os.path.expandvars(os.path.expanduser(raw)))
         path = Path(expanded)
         if not path.is_absolute():
             raise ValueError("La cartella di destinazione deve essere un percorso assoluto.")
@@ -405,11 +458,12 @@ def choose_download_plan(
     entity_type: str,
     destination_root: Path,
     layout: str,
+    *, export_format=None,
 ) -> dict[str, Any]:
     # Reserve the directory name and update the index atomically. Concurrent
     # album/playlist jobs cannot lose index entries or select the same folder.
     with index_lock:
-        return _choose_download_plan_locked(spotify_url, title, entity_type, destination_root, layout)
+        return _choose_download_plan_locked(spotify_url, title, entity_type, destination_root, layout, export_format=export_format)
 
 
 def _choose_download_plan_locked(
@@ -418,8 +472,11 @@ def _choose_download_plan_locked(
     entity_type: str,
     destination_root: Path,
     layout: str,
+    *, export_format=None,
 ) -> dict[str, Any]:
     key = destination_profile_key(spotify_url, destination_root, layout)
+    if export_format is not None:
+        key = f"desktop-export:{export_format}:{key}"
     index = _read_index_unlocked()
     mapped = dict(index.get(key) or {})
     dedicated = layout in DEDICATED_LAYOUTS
@@ -448,6 +505,8 @@ def _choose_download_plan_locked(
     scope_root = destination_root / content_folder if content_folder else destination_root
     if not path_is_within(scope_root, destination_root):
         raise ValueError("La sottocartella punta fuori dalla destinazione selezionata.")
+    if export_format is not None and (scope_root.resolve() != scope_root or any(path_is_within(scope_root, p) for p in (BASE_DIR, DATA_ROOT))):
+        raise ValueError("Output folder overlaps application data.")
     scope_root.mkdir(parents=True, exist_ok=True)
 
     mapped.update(
@@ -462,6 +521,9 @@ def _choose_download_plan_locked(
             "last_used": now_ts(),
         }
     )
+    if export_format is not None:
+        mapped.update(export_format=export_format)
+        mapped.setdefault("files", [])
     mapped.setdefault("created_at", now_ts())
     if not dedicated and "files" not in mapped:
         # A shared destination must never fall back to scanning the whole music library.
@@ -469,12 +531,12 @@ def _choose_download_plan_locked(
     index[key] = mapped
     _write_index_unlocked(index)
 
-    existing_files = indexed_entry_files(mapped)
+    existing_files = indexed_entry_files(mapped) if export_format is None else []
     scan_root = scope_root if dedicated else destination_root
     baseline = {
         str(path.resolve(strict=False)): file_signature(path)
         for path in scan_layout_mp3s(scan_root, layout)
-    } if not dedicated else {}
+    } if not dedicated and export_format is None else {}
 
     return {
         "index_key": key,
@@ -515,7 +577,7 @@ def update_index_files(plan: dict[str, Any], files: list[Path]) -> None:
         _update_index_files_locked(plan, files)
 
 
-def _update_index_files_locked(plan: dict[str, Any], files: list[Path]) -> None:
+def _update_index_files_locked(plan: dict[str, Any], files: list[Path], receipts=None) -> None:
     index = _read_index_unlocked()
     key = str(plan["index_key"])
     entry = dict(index.get(key) or plan.get("entry") or {})
@@ -527,12 +589,23 @@ def _update_index_files_locked(plan: dict[str, Any], files: list[Path]) -> None:
         except (OSError, ValueError):
             continue
     entry["files"] = sorted(set(relative_files), key=str.casefold)
+    if receipts is not None:
+        previous = entry.get("export_receipts", {})
+        previous = previous if isinstance(previous, dict) else {}
+        replaced = {value["path"] for value in receipts.values()}
+        previous = {key: value for key, value in previous.items() if isinstance(value, dict) and value.get("path") not in replaced}
+        entry["export_receipts"] = {key: value for key, value in {**previous, **receipts}.items()
+                                    if isinstance(value, dict) and value.get("path") in entry["files"]}
     entry["last_used"] = now_ts()
     index[key] = entry
     _write_index_unlocked(index)
 
 
 def fetch_spotify_preview(spotify_url: str, *, refresh: bool = False) -> dict[str, str]:
+    if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
+        manifest = direct_spotdl_manifest(spotify_url, refresh=refresh)
+        return {key: manifest[key] for key in ("source", "title", "canonical_url", "catalog_url")} | {
+            "type": manifest["entity_type"], "thumbnail": ""}
     key = spotify_uri_to_url(spotify_url).strip()
     if not refresh:
         with preview_cache_lock:
@@ -540,6 +613,21 @@ def fetch_spotify_preview(spotify_url: str, *, refresh: bool = False) -> dict[st
             if cached and time.monotonic() - cached[0] < PREVIEW_TTL:
                 preview_cache.move_to_end(key)
                 return dict(cached[1])
+    if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
+        if DESKTOP_PREVIEW_CATALOG:
+            from musicbrainz_preview import catalog_preview
+
+            result = catalog_preview(key)
+        else:
+            from desktop.preview_fixture import fixture_preview
+
+            result = fixture_preview(key)
+        with preview_cache_lock:
+            preview_cache[key] = (time.monotonic(), dict(result))
+            preview_cache.move_to_end(key)
+            while len(preview_cache) > 64:
+                preview_cache.popitem(last=False)
+        return result
     canonical_url = resolve_spotify_url(spotify_url)
     endpoint = f"https://open.spotify.com/oembed?url={quote(canonical_url, safe='')}"
     req = Request(endpoint, headers={"User-Agent": "Mozilla/5.0 SpotifyToMP3LocalApp/3.6.1"})
@@ -658,22 +746,21 @@ def apply_music_templates_files(files: list[Path], entity_type: str, title: str)
         apply_music_folder_template(directory, entity_type, title)
 
 
+def layout_directory(root, layout, album, artist, album_artist):
+    if layout == "album":
+        return root / album
+    if layout == "artist":
+        return root / artist
+    if layout in {"artist_album", "content_artist_album"}:
+        return root / album_artist / album
+    return root
+
+
 def output_template_for(plan: dict[str, Any], entity_type: str, options: dict[str, Any]) -> str:
     layout = str(plan.get("layout") or "content")
     root: Path = plan["archive_root"] if layout in DEDICATED_LAYOUTS else plan["destination_root"]
 
-    if layout in {"content", "flat"}:
-        directory = root
-    elif layout == "album":
-        directory = root / "{album}"
-    elif layout == "artist":
-        directory = root / "{artist}"
-    elif layout == "artist_album":
-        directory = root / "{album-artist}" / "{album}"
-    elif layout == "content_artist_album":
-        directory = root / "{album-artist}" / "{album}"
-    else:  # Defensive fallback: the API validates this before starting.
-        directory = root
+    directory = layout_directory(root, layout, "{album}", "{artist}", "{album-artist}")
 
     if entity_type == "playlist" and options.get("playlist_numbering", False):
         filename = "{list-position} {title}.{output-ext}"
@@ -912,11 +999,29 @@ def migrate_existing_library_once() -> None:
 
 
 
+# Keep the original CLI commands, but supply the official Spotify settings only
+# inside the child. Credentials never become OS command-line arguments or files.
+OFFICIAL_CLI_BOOTSTRAP = """import json, runpy, sys
+client_id, client_secret, token = json.loads(sys.stdin.readline())
+sys.stdin.close()
+sys.argv = ['spotdl', *sys.argv[1:], '--use-official-api', '--no-cache', '--client-id', client_id, '--client-secret', client_secret]
+if token:
+    sys.argv.extend(['--auth-token', token])
+runpy.run_module("spotdl", run_name="__main__")
+"""
+
+
 def run_process(job_id: str, cmd: list[str]) -> int:
     if (safe_job(job_id) or {}).get("cancel_requested"):
         return -1
+    official = DESKTOP_PREVIEW_CATALOG
+    if official:
+        if not SPOTDL_OFFICIAL or not all(_spotdl_credentials[:2]) or cmd[:3] != [sys.executable, "-m", "spotdl"]:
+            raise RuntimeError("Official spotDL configuration required.")
+        cmd = [sys.executable, "-c", OFFICIAL_CLI_BOOTSTRAP, *cmd[3:]]
     process = subprocess.Popen(
         cmd,
+        stdin=subprocess.PIPE if official else None,
         cwd=PROVIDER_WORK if PROVIDER_WORK is not None else BASE_DIR,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -933,6 +1038,13 @@ def run_process(job_id: str, cmd: list[str]) -> int:
         if job_id in jobs:
             jobs[job_id]["pid"] = process.pid
 
+    if official:
+        assert process.stdin is not None
+        try:
+            process.stdin.write(json.dumps(_spotdl_credentials) + "\n")
+            process.stdin.close()
+        except (BrokenPipeError, OSError):
+            terminate_job_process(job_id)
     if (safe_job(job_id) or {}).get("cancel_requested"):
         terminate_job_process(job_id)
     assert process.stdout is not None
@@ -1147,23 +1259,43 @@ def canonical_track_url(value: Any) -> str:
     return ""
 
 
-def load_spotdl_manifest(path: Path) -> list[dict[str, Any]]:
+def load_spotdl_manifest(path: Path, *, strict=False) -> list[dict[str, Any]]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        if strict:
+            with path.open("rb") as handle:
+                raw = handle.read(5 * 1024 * 1024 + 1)
+            if len(raw) > 5 * 1024 * 1024:
+                raise ValueError("spotDL manifest is too large.")
+            payload = json.loads(raw.decode("utf-8"))
+        else:
+            payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise RuntimeError(f"Manifest Spotify non leggibile: {exc}") from exc
+    return validate_spotdl_rows(payload, strict=strict)
+
+
+def validate_spotdl_rows(payload, *, strict=False):
     if not isinstance(payload, list):
         raise RuntimeError("Il manifest Spotify non contiene una lista di tracce.")
+    if strict and not 1 <= len(payload) <= 500:
+        raise ValueError("Invalid spotDL manifest size (1–500 tracks).")
     tracks: list[dict[str, Any]] = []
     for item in payload:
         if not isinstance(item, dict):
             continue
         url = canonical_track_url(item.get("url"))
+        if strict and (not isinstance(item.get("url"), str) or
+                       not re.fullmatch(r"https://open\.spotify\.com/track/[A-Za-z0-9]+", item["url"])):
+            raise ValueError("Invalid Spotify track URL in spotDL manifest.")
         if not url:
             continue
+        if strict and item.get("list_length") is not None and (type(item["list_length"]) is not int or item["list_length"] < 0):
+            raise ValueError("Invalid spotDL manifest list length.")
         row = dict(item)
         row["url"] = url
         tracks.append(row)
+    if strict and (len(tracks) != len(payload) or manifest_declared_count(tracks) != len(tracks)):
+        raise ValueError("Incomplete or invalid spotDL manifest (1–500 tracks).")
     return tracks
 
 
@@ -2073,6 +2205,12 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
             entity_type = preview["type"]
             spotify_url = preview["canonical_url"]
         except Exception as exc:
+            if DESKTOP_PREVIEW_CATALOG:
+                # Never turn an unconfirmed official catalog into a CLI retry
+                # or an audio-provider search. Keep the legacy fallback below.
+                if isinstance(exc, SpotifyCatalogError):
+                    raise
+                raise SpotifyCatalogError() from None
             entity_type = detect_spotify_type(spotify_url) or "music"
             fallback_id = canonical_spotify_key(spotify_url).rsplit("/", 1)[-1][:10]
             title = f"Spotify {entity_type} {fallback_id}"
@@ -2135,7 +2273,9 @@ def run_spotdl(job_id: str, spotify_url: str, options: dict[str, Any]) -> None:
         if manifest_return_code != 0 and not manifest_file.exists():
             raise RuntimeError(f"spotDL non ha potuto creare il manifest Spotify (codice {manifest_return_code}).")
 
-        manifest = load_spotdl_manifest(manifest_file)
+        manifest = load_spotdl_manifest(manifest_file, strict=True) if DESKTOP_PREVIEW_CATALOG else load_spotdl_manifest(manifest_file)
+        if DESKTOP_PREVIEW_CATALOG and (manifest_return_code != 0 or len(manifest) != 1 or manifest[0]["url"] != canonical_track_url(spotify_url)):
+            raise RuntimeError("Official Spotify metadata did not confirm the requested track.")
         if not manifest:
             raise RuntimeError("Spotify non ha restituito tracce utilizzabili per questo link.")
 
@@ -2708,9 +2848,45 @@ end run
         raise RuntimeError("Selettore grafico non disponibile: inserisci il percorso manualmente.") from exc
 
 
+def spotdl_configuration_available():
+    if not DESKTOP_PREVIEW_CATALOG or not DESKTOP_DEVELOPER_SPOTIFY or SPOTDL_OFFICIAL:
+        return False
+    try:
+        return version("spotdl") == "4.6.0"
+    except PackageNotFoundError:
+        return False
+
+
 @app.get("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG, spotdl_official=SPOTDL_OFFICIAL, spotdl_configuration_available=spotdl_configuration_available(), ui_language="en" if (DESKTOP_PREVIEW_CATALOG or DESKTOP_PREVIEW_FIXTURE) and os.environ.get("TTF_UI_LANGUAGE") == "en" else "it")
+
+
+@app.post("/api/local-export/spotify-config")
+def api_spotify_config():
+    """Parent-only, one-time, in-memory setup. Never echo or persist credentials."""
+    global _spotdl_credentials, SPOTDL_OFFICIAL
+    if not DESKTOP_PREVIEW_CATALOG or not DESKTOP_DEVELOPER_SPOTIFY:
+        return jsonify({"error": "Spotify configuration unavailable."}), 403
+    if request.content_length is None or request.content_length > 8192:
+        return jsonify({"error": "Invalid Spotify configuration."}), 400
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or set(payload) != {"client_id", "client_secret", "access_token"}:
+        return jsonify({"error": "Invalid Spotify configuration."}), 400
+    client_id, secret, token = (payload[key] for key in ("client_id", "client_secret", "access_token"))
+    if not all(isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", value) for value in (client_id, secret)) or not isinstance(token, str) or not re.fullmatch(r"[!-~]{0,4096}", token):
+        return jsonify({"error": "Invalid Spotify credentials."}), 400
+    with _direct_catalog_lock, exports_lock:
+        if desktop_export_closing or exports.get(LOCAL_EXPORT_JOB, {}).get("status") == "running":
+            return jsonify({"error": "Finish the current export first."}), 409
+        if SPOTDL_OFFICIAL:
+            return jsonify({"error": "Restart Track to File to change Spotify credentials."}), 409
+        if not spotdl_configuration_available():
+            return jsonify({"error": "Compatible spotDL runtime unavailable."}), 503
+        _spotdl_credentials = (client_id, secret, token)
+        SPOTDL_OFFICIAL = True
+        _direct_catalog_cache.clear()
+    return jsonify({"ok": True})
 
 
 @app.get("/api/system")
@@ -2736,6 +2912,8 @@ def api_system():
         app_version = APP_VERSION
 
     try:
+        if DESKTOP_SPIKE:
+            raise ImportError("Provider runtime disabled in desktop spike")
         from spotdl.utils.deno import get_deno_path, is_deno_installed
 
         deno_path = get_deno_path()
@@ -2796,13 +2974,69 @@ def api_preview():
     if not valid:
         return jsonify({"error": validation_error}), 400
     try:
+        if DESKTOP_PREVIEW_CATALOG and SPOTDL_OFFICIAL:
+            if payload.get("manifest") is True:
+                return jsonify(direct_spotdl_manifest(spotify_url, refresh=payload.get("refresh") is True))
+        if DESKTOP_PREVIEW_CATALOG and payload.get("discover") is True:
+            from commons_audio import discover
+            from musicbrainz_preview import CatalogError
+
+            try:
+                manifest = catalog_manifest_for_selection(payload)
+                result = discover(manifest)
+            except ValueError as exc:
+                raise CatalogError(str(exc)) from exc
+            return jsonify({**result, "catalog_url": manifest["catalog_url"]})
+        if DESKTOP_PREVIEW_CATALOG and payload.get("manifest") is True:
+            from musicbrainz_preview import CatalogError, artist_releases, catalog_manifest
+
+            preview = fetch_spotify_preview(spotify_url)
+            if preview.get("type") == "artist":
+                selected = payload.get("catalog_url")
+                if selected is None:
+                    return jsonify(artist_releases(preview, payload.get("offset", 0)))
+                if not isinstance(selected, str):
+                    raise CatalogError("Invalid release selection.")
+                return jsonify(catalog_manifest(preview, selected))
+            return jsonify(catalog_manifest(preview))
+        if DESKTOP_PREVIEW_FIXTURE or DESKTOP_PREVIEW_CATALOG:
+            return jsonify(fetch_spotify_preview(spotify_url, refresh=payload.get("refresh") is True))
         return jsonify(fetch_spotify_preview(spotify_url))
+    except SpotifyLinkError as exc:
+        if DESKTOP_PREVIEW_CATALOG:
+            return jsonify({"error": str(exc)}), 400
+        if DESKTOP_PREVIEW_FIXTURE:
+            return jsonify({"error": str(exc)}), 404
+        return jsonify({"error": f"Anteprima Spotify non disponibile: {exc}"}), 502
     except Exception as exc:
+        if DESKTOP_PREVIEW_CATALOG:
+            from musicbrainz_preview import CatalogError
+
+            if isinstance(exc, CatalogError):
+                return jsonify({"error": str(exc)}), 422
+            if isinstance(exc, SpotifyCatalogError):
+                return jsonify({"error": str(exc), "upstream_status": exc.upstream_status}), 502
+            return jsonify({"error": "Catalog unavailable."}), 502
         return jsonify({"error": f"Anteprima Spotify non disponibile: {exc}"}), 502
 
 
 @app.post("/api/start")
 def api_start():
+    if DESKTOP_PREVIEW_CATALOG:
+        # Serialize download admission with local exports and parent shutdown.
+        with exports_lock:
+            if desktop_export_closing or any(state["status"] == "running" for state in exports.values()):
+                return jsonify({"error": "Finish the current export first."}), 409
+            if not SPOTDL_OFFICIAL:
+                return jsonify({"error": "Official spotDL configuration required."}), 403
+            with jobs_lock:
+                if any(job["status"] in RUNNING_STATUSES for job in jobs.values()):
+                    return jsonify({"error": "A download is already running."}), 409
+            return start_download()
+    return start_download()
+
+
+def start_download():
     payload = request.get_json(silent=True)
     if payload is None:
         payload = {}
@@ -2817,7 +3051,15 @@ def api_start():
     if layout not in OUTPUT_LAYOUTS:
         return jsonify({"error": "Struttura cartelle non riconosciuta."}), 400
     try:
-        destination_root = normalize_destination_root(str(payload.get("destination_root") or ""), create=False)
+        if DESKTOP_PREVIEW_CATALOG:
+            raw = payload.get("destination_root")
+            if not isinstance(raw, str) or not Path(raw).is_absolute():
+                raise ValueError("Select a destination with the native folder picker.")
+            destination_root = normalize_destination_root(raw, create=False)
+            if not destination_root.is_dir() or any(path_is_within(destination_root, root) for root in (BASE_DIR, DATA_ROOT)):
+                raise ValueError("Select an existing folder outside application data.")
+        else:
+            destination_root = normalize_destination_root(str(payload.get("destination_root") or ""), create=False)
     except (ValueError, OSError) as exc:
         return jsonify({"error": str(exc)}), 400
 
@@ -2831,6 +3073,8 @@ def api_start():
         spotify_url = resolve_spotify_url(cached_url or spotify_url)
     except (ValueError, OSError) as exc:
         return jsonify({"error": f"Link Spotify non risolto: {exc}"}), 400
+    if DESKTOP_PREVIEW_CATALOG and detect_spotify_type(spotify_url) != "track":
+        return jsonify({"error": "The first desktop download preview supports single Spotify tracks only."}), 400
     canonical = canonical_spotify_key(spotify_url)
     options = {
         "bitrate": payload.get("bitrate") if payload.get("bitrate") in {"auto", "128k", "192k", "256k", "320k"} else "auto",
@@ -2976,7 +3220,7 @@ def api_status(job_id: str):
             "legacy_count": int(job.get("legacy_count") or 0),
             "search_done_count": int(job.get("search_done_count") or 0),
             "matched_count": int(job.get("matched_count") or 0),
-            "zip_available": bool(files) and job["status"] not in RUNNING_STATUSES,
+            "zip_available": not DESKTOP_PREVIEW_CATALOG and bool(files) and job["status"] not in RUNNING_STATUSES,
         }
     )
 
@@ -2997,9 +3241,10 @@ def api_cancel(job_id: str):
     return jsonify({"ok": True, "process_stopped": stopped})
 
 
-# Local export is a separate job: no network, no changes to the MP3 index.
+# Desktop export shares one job slot; catalog profiles use explicit output membership.
 exports: dict[str, dict[str, Any]] = {}
 exports_lock = threading.Lock()
+desktop_export_closing = False
 
 
 def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
@@ -3013,25 +3258,135 @@ def exportable_files(job: dict[str, Any]) -> dict[str, Path]:
             if row.get("state") == "ready" and row.get("file_path") in by_path}
 
 
-def run_export(job_id, files, folder, fmt, ffmpeg):
+def export_digest(path):
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def export_receipt_key(plan, relative, source_hash, fmt, bitrate, metadata):
+    identity = [plan["catalog_url"], plan["export_slots"][relative], source_hash, fmt, bitrate, metadata]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def export_audio_key(plan, relative, source_hash, fmt, bitrate, metadata):
+    # Stable only for the same recording and occurrence, not editable text tags.
+    identity = [plan["catalog_url"], plan["export_slots"][relative].partition(" - ")[0], metadata.get("recording_mbid"),
+                metadata.get("track_mbid"), metadata.get("disc_number"), metadata.get("track_number"), source_hash, fmt, bitrate]
+    return hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+
+
+def reusable_export(plan, key, folder, target):
+    receipts = plan["entry"].get("export_receipts", {})
+    receipt = receipts.get(key) if isinstance(receipts, dict) else None
+    return verified_export(plan, receipt, folder, target)
+
+
+def verified_export(plan, receipt, folder, target):
+    entry = plan["entry"]
+    if not isinstance(receipt, dict):
+        return None
+    relative = receipt.get("path")
+    if not isinstance(relative, str) or relative not in entry.get("files", []) or Path(relative).is_absolute():
+        return None
+    candidate = plan["destination_root"] / relative
+    try:
+        if (candidate == target or candidate.parent != target.parent or candidate.resolve() != candidate
+                or not path_is_within(candidate, folder) or not candidate.is_file()
+                or candidate.suffix.lower() != target.suffix.lower()):
+            return None
+        if export_digest(candidate) == receipt.get("sha256"):
+            return candidate
+    except OSError:
+        pass
+    return None
+
+
+def run_export(job_id, files, folder, fmt, ffmpeg, cleanup=None, bitrate="auto", metadata=None, index_plan=None):
+    canceled = False
+    published, receipts = [], {}
+    with exports_lock:
+        exports[job_id]["phase"] = "converting"
+        exports[job_id]["events"] = []
     try:
         for relative, path in files.items():
             with exports_lock:
-                exports[job_id]["current"] = path.name
+                if exports[job_id].get("cancel_requested"):
+                    canceled = True
+                    break
+                exports[job_id]["current"] = metadata[relative].get("name", path.name) if metadata is not None else path.name
             try:
                 target = (folder / relative).with_suffix("." + fmt)
-                if not path_is_within(target, folder):
+                if not path_is_within(target, folder) or (index_plan is not None and (target.parent.resolve() != target.parent or any(path_is_within(target, p) for p in (BASE_DIR, DATA_ROOT)))):
                     raise ValueError("Percorso di esportazione non valido")
-                export_audio(path, target, fmt, ffmpeg)
+                key = source_hash = None
+                if index_plan is not None and "export_slots" in index_plan:
+                    source_hash = export_digest(path)
+                    key = export_receipt_key(index_plan, relative, source_hash, fmt, bitrate, metadata[relative])
+                    audio_key = export_audio_key(index_plan, relative, source_hash, fmt, bitrate, metadata[relative])
+                    existing = reusable_export(index_plan, key, folder, target) if index_plan.get("reuse") else None
+                    refreshed = False
+                    receipt_hash = index_plan["entry"]["export_receipts"][key]["sha256"] if existing is not None else None
+                    if existing is None and fmt == "mp3" and index_plan.get("refresh_tags") and index_plan.get("reuse"):
+                        old = index_plan["entry"].get("export_receipts", {})
+                        matches = {}
+                        for receipt in old.values() if isinstance(old, dict) else ():
+                            if isinstance(receipt, dict) and receipt.get("audio_key") == audio_key:
+                                candidate = verified_export(index_plan, receipt, folder, target)
+                                if candidate is not None and candidate not in files.values():
+                                    matches[candidate] = receipt
+                        if len(matches) == 1:
+                            existing, receipt = next(iter(matches.items()))
+                            if export_digest(path) != source_hash:
+                                raise ValueError("Source changed before tag refresh.")
+                            receipt_hash = refresh_mp3_tags(existing, metadata[relative], expected_sha256=receipt["sha256"], ffmpeg=ffmpeg)
+                            refreshed = True
+                    if existing is not None:
+                        receipts[key] = {"path": existing.relative_to(index_plan["destination_root"]).as_posix(),
+                                         "sha256": receipt_hash, "audio_key": audio_key}
+                        published.append(existing)
+                        with exports_lock:
+                            exports[job_id]["completed"] += 1
+                            counter = "refreshed" if refreshed else "reused"
+                            exports[job_id][counter] = exports[job_id].get(counter, 0) + 1
+                            exports[job_id]["events"].append({"result": counter, "name": existing.relative_to(folder).as_posix()})
+                        continue
+                if metadata is not None:
+                    export_audio(path, target, fmt, ffmpeg, bitrate, metadata=metadata[relative])
+                elif fmt == "mp3":
+                    export_audio(path, target, fmt, ffmpeg, bitrate)
+                else:
+                    export_audio(path, target, fmt, ffmpeg)
+                published.append(target)
                 with exports_lock:
                     exports[job_id]["completed"] += 1
+                    exports[job_id]["events"].append({"result": "converted", "name": target.relative_to(folder).as_posix()})
+                if key is not None and export_digest(path) == source_hash:
+                    receipts[key] = {"path": target.relative_to(index_plan["destination_root"]).as_posix(),
+                                     "sha256": export_digest(target), "audio_key": audio_key}
             except Exception as exc:
                 with exports_lock:
                     exports[job_id]["errors"].append(f"{path.name}: {exc}")
     finally:
+        if index_plan is not None and published:
+            try:
+                with index_lock:
+                    root = index_plan["destination_root"]
+                    current = _read_index_unlocked().get(index_plan["index_key"], {})
+                    previous = [root / p for p in current.get("files", []) if isinstance(p, str) and not Path(p).is_absolute()
+                                and Path(p).suffix.lower() == "." + fmt and path_is_within(root / p, root) and (root / p).is_file()]
+                    _update_index_files_locked(index_plan, previous + published, receipts)
+            except (OSError, RuntimeError) as exc:
+                with exports_lock:
+                    exports[job_id]["errors"].append(f"Index update: {exc}")
+        if cleanup is not None:
+            try:
+                cleanup()
+            except OSError as exc:
+                with exports_lock:
+                    exports[job_id]["errors"].append(f"Temporary source cleanup: {exc}")
         with exports_lock:
             state = exports[job_id]
-            state["status"] = "done" if not state["errors"] else ("partial" if state["completed"] else "error")
+            state["status"] = "canceled" if canceled else ("done" if not state["errors"] else ("partial" if state["completed"] else "error"))
             state["current"] = ""
 
 
@@ -3050,10 +3405,16 @@ def api_export(job_id):
     fmt = str(payload.get("format") or "")
     if fmt not in AUDIO_FORMATS:
         return jsonify({"error": "Formato non supportato."}), 400
+    try:
+        bitrate = validate_export_bitrate(fmt, payload.get("bitrate", "auto"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
     ffmpeg = find_ffmpeg()
     if not ffmpeg:
         return jsonify({"error": "FFmpeg non trovato. Esegui REPAIR e riprova."}), 503
     with exports_lock:
+        if DESKTOP_EXPORT_TEST and desktop_export_closing:
+            return jsonify({"error": "Desktop export test is closing."}), 409
         if safe_job(job_id) is not job:
             return jsonify({"error": "Download non più disponibile."}), 404
         if exports.get(job_id, {}).get("status") == "running":
@@ -3072,7 +3433,531 @@ def api_export(job_id):
         except OSError as exc:
             return jsonify({"error": f"Impossibile creare la cartella: {exc}"}), 400
         exports[job_id] = dict(status="running", format=fmt, folder=str(folder), total=len(files), completed=0, errors=[], current="")
-    threading.Thread(target=run_export, args=(job_id, files, folder, fmt, ffmpeg), daemon=True).start()
+    threading.Thread(target=run_export, args=(job_id, files, folder, fmt, ffmpeg, None, bitrate), daemon=True).start()
+    return jsonify({"ok": True})
+
+
+def local_export_destination(raw_destination):
+    if not isinstance(raw_destination, str) or not Path(raw_destination).is_absolute():
+        raise ValueError("Select an absolute destination.")
+    destination = Path(raw_destination).resolve(strict=True)
+    if not destination.is_dir() or any(path_is_within(destination, root) for root in (BASE_DIR, DATA_ROOT)):
+        raise ValueError("Choose an existing folder outside application data.")
+    return destination
+
+
+def local_export_plan(payload):
+    if not isinstance(payload, dict) or payload.get("format") not in AUDIO_FORMATS:
+        raise ValueError("Invalid export format.")
+    validate_export_bitrate(payload["format"], payload.get("bitrate", "auto"))
+    raw_files, raw_destination = payload.get("files"), payload.get("destination")
+    if not isinstance(raw_files, list) or not 1 <= len(raw_files) <= 500:
+        raise ValueError("Select 1–500 MP3 files.")
+    destination = local_export_destination(raw_destination)
+    files, seen, names = {}, set(), set()
+    for raw in raw_files:
+        if not isinstance(raw, str) or not Path(raw).is_absolute():
+            raise ValueError("Invalid source path.")
+        source = Path(raw).resolve(strict=True)
+        if source.suffix.lower() != ".mp3" or not source.is_file():
+            raise ValueError("Select MP3 files only.")
+        if source in seen:
+            continue
+        seen.add(source)
+        name, number = source.stem, 2
+        while name.casefold() in names:
+            name = f"{source.stem} ({number})"
+            number += 1
+        names.add(name.casefold())
+        files[name + ".mp3"] = source
+    return files, destination, payload["format"]
+
+
+def spotdl_export_manifest(path):
+    """Consume the original spotDL save format, without executing embedded source URLs."""
+    if not isinstance(path, str) or not Path(path).is_absolute():
+        raise ValueError("Select an absolute spotDL manifest path.")
+    file = Path(path).resolve(strict=True)
+    if file.suffix.lower() != ".spotdl" or not file.is_file():
+        raise ValueError("Select a .spotdl manifest file.")
+    try:
+        songs = load_spotdl_manifest(file, strict=True)
+    except (RuntimeError, UnicodeError) as exc:
+        raise ValueError("Unreadable or invalid spotDL manifest.") from exc
+
+    return spotdl_manifest_rows(songs, file.stem)
+
+
+def spotdl_manifest_rows(songs, fallback_title):
+    def text(value):
+        if not isinstance(value, str) or len(value) > 1000 or any(ord(c) < 32 for c in value):
+            raise ValueError("Invalid text in spotDL manifest.")
+        return value.strip()
+
+    playlist_url = songs[0].get("list_url")
+    if (isinstance(playlist_url, str) and playlist_url.startswith("https://open.spotify.com/playlist/") and
+            all(song.get("list_url") == playlist_url for song in songs) and any(song.get("list_position") is not None for song in songs)):
+        positions = [song.get("list_position") for song in songs]
+        if any(type(pos) is not int for pos in positions) or sorted(positions) != list(range(1, len(songs) + 1)):
+            raise ValueError("Incomplete or invalid playlist positions in spotDL manifest.")
+        songs.sort(key=lambda song: song["list_position"])
+    rows = []
+    collection_urls, collection_names = set(), set()
+    for position, song in enumerate(songs, 1):
+        name = text(song.get("name"))
+        list_url = text(song.get("list_url") or "")
+        if list_url:
+            if not re.fullmatch(r"https://open\.spotify\.com/(?:album|playlist|artist)/[A-Za-z0-9]+", list_url):
+                raise ValueError("Invalid collection URL in spotDL manifest.")
+            collection_urls.add(list_url)
+        list_name = text(song.get("list_name") or "")
+        if list_name:
+            collection_names.add(list_name)
+        duration = song.get("duration")
+        if not name or type(duration) not in (int, float) or not 0 < duration <= 86400 or not math.isfinite(duration):
+            raise ValueError("Missing or invalid track title or duration.")
+        row = dict(url=song["url"], name=name, duration=duration, list_position=position)
+        isrc = text(song.get("isrc") or "").upper()
+        if isrc and not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", isrc):
+            raise ValueError("Invalid ISRC in spotDL manifest.")
+        row["isrcs"] = [isrc] if isrc else []
+        for field in ("artists", "album_artist", "genres"):
+            value = song.get(field) or []
+            if isinstance(value, str):
+                value = [value]
+            if not isinstance(value, list) or len(value) > 100:
+                raise ValueError("Invalid artist or genre list.")
+            row[field] = [text(item) for item in value]
+        for field in ("album_name", "date"):
+            row[field] = text(song.get(field) or "")
+        for field in ("track_number", "disc_number", "disc_count", "tracks_count", "year"):
+            value = song.get(field)
+            if value is not None and (type(value) is not int or not 0 <= value <= 99999):
+                raise ValueError("Invalid numeric metadata in spotDL manifest.")
+            row[field] = value
+        if type(song.get("explicit")) is bool:
+            row["explicit"] = song["explicit"]
+        rows.append(row)
+    # A save can contain several queries. Only use a collection identity when all
+    # rows explicitly agree; never synthesize Spotify collection IDs.
+    identity = "spotdl-manifest:" + hashlib.sha256(json.dumps(rows, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    collection = next(iter(collection_urls)) if len(collection_urls) == 1 and all(song.get("list_url") in collection_urls for song in songs) else None
+    if collection is None and len(rows) == 1:
+        collection = rows[0]["url"]
+    title = next(iter(collection_names)) if collection and len(collection_names) == 1 else fallback_title
+    return dict(source="spotdl", title=title, canonical_url=collection or identity,
+                catalog_url=identity, entity_type=detect_spotify_type(collection) if collection else "music", tracks=rows)
+
+
+_direct_catalog_cache = OrderedDict()
+_direct_catalog_lock = threading.Lock()
+
+
+def direct_spotdl_manifest(url, *, refresh=False):
+    from spotdl_catalog import resolve_rows
+
+    resolved = resolve_spotify_url(url)
+    kind, identifier = urlsplit(resolved).path.strip("/").split("/")[-2:]
+    canonical = f"https://open.spotify.com/{kind}/{identifier}"
+    with _direct_catalog_lock:
+        cached = _direct_catalog_cache.get(canonical)
+        if not refresh and cached and time.monotonic() - cached[0] < PREVIEW_TTL:
+            return cached[1]
+        songs = validate_spotdl_rows(resolve_rows(canonical, *_spotdl_credentials), strict=True)
+        if kind == "track":
+            if len(songs) != 1 or songs[0]["url"] != canonical:
+                raise ValueError("Track identity mismatch.")
+            title = songs[0].get("name") or identifier
+        else:
+            if any(row.get("list_url") != canonical or row.get("list_length") != len(songs) for row in songs):
+                raise ValueError("Incomplete or mismatched collection.")
+            if kind == "album" and any(row.get("tracks_count") != len(songs) for row in songs):
+                raise ValueError("Incomplete album.")
+            if kind == "playlist" and any(type(row.get("list_position")) is not int for row in songs):
+                raise ValueError("Missing playlist positions.")
+            title = identifier
+        manifest = spotdl_manifest_rows(songs, title)
+        if manifest["canonical_url"] != canonical:
+            raise ValueError("Catalog identity mismatch.")
+        manifest["track_count"] = len(songs)
+        _direct_catalog_cache[canonical] = (time.monotonic(), manifest)
+        _direct_catalog_cache.move_to_end(canonical)
+        while len(_direct_catalog_cache) > 8:
+            _direct_catalog_cache.popitem(last=False)
+        return manifest
+
+
+def spotdl_export_files(manifest, sources, *, require_isrc=False):
+    """Use v3.7 track URL / ISRC identities, with strict duration and conflict checks."""
+    from mutagen.mp3 import MP3
+
+    rows = manifest["tracks"]
+    by_url = {}
+    for path in sources:
+        audio = MP3(path)
+        tags = audio.tags
+        if tags is None:
+            raise ValueError(f"Missing identity tags: {path.name}")
+        url = tags.get("WOAS")
+        url = str(url.url) if url else ""
+        isrcs = {str(code).upper() for code in tags["TSRC"].text} if "TSRC" in tags else set()
+        if url and not re.fullmatch(r"https://open\.spotify\.com/track/[A-Za-z0-9]+", url):
+            raise ValueError(f"Invalid Spotify identity: {path.name}")
+        if any(not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", code) for code in isrcs):
+            raise ValueError(f"Invalid ISRC: {path.name}")
+        identities = {row["url"] for row in rows if (row["url"] == url if url else
+                      bool(isrcs) and isrcs.issubset(row["isrcs"]))}
+        if len(identities) != 1:
+            raise ValueError(f"Missing or ambiguous Spotify track match: {path.name}")
+        identity = identities.pop()
+        if identity in by_url:
+            raise ValueError(f"Multiple selected files match one track: {path.name}")
+        for row in rows:
+            if row["url"] != identity:
+                continue
+            if require_isrc and (not isrcs or not row["isrcs"] or not isrcs.issubset(row["isrcs"])):
+                raise ValueError(f"Missing or conflicting required ISRC: {path.name}")
+            if isrcs and row["isrcs"] and not isrcs.issubset(row["isrcs"]):
+                raise ValueError(f"Conflicting ISRC: {path.name}")
+            if abs(audio.info.length - row["duration"]) > 2:
+                raise ValueError(f"Track duration mismatch: {path.name}")
+        by_url[identity] = path
+    if set(by_url) != {row["url"] for row in rows}:
+        raise ValueError("Select one matching MP3 for every distinct Spotify track.")
+    return {f"{index:03d} - {safe_filename_component(row['name'])}.mp3": by_url[row["url"]]
+            for index, row in enumerate(rows, 1)}
+
+
+def spotdl_export_plan(payload):
+    from mutagen import MutagenError
+
+    files, destination, fmt = local_export_plan(payload)
+    manifest = spotdl_export_manifest(payload["manifest_path"])
+    try:
+        files = spotdl_export_files(manifest, files.values())
+    except (MutagenError, UnicodeError) as exc:
+        raise ValueError("Unreadable audio or identity tags.") from exc
+    metadata = catalog_export_metadata(files, manifest)
+    for row in metadata.values():
+        row["spotify_manifest_url"] = row["url"]
+    return files, destination, fmt, metadata, manifest
+
+
+def catalog_export_files(manifest, sources):
+    """Associate explicitly selected MP3s by recording ID or ISRC and duration.
+
+    This checks metadata consistency, not acoustic identity or ownership.
+    Repeated recordings in a release intentionally produce repeated outputs.
+    """
+    from mutagen.mp3 import MP3
+    from musicbrainz_preview import MBID
+
+    rows = manifest["tracks"]
+    if not rows or len(rows) > 500:
+        raise ValueError("Invalid catalog track list.")
+    by_recording = {}
+    for path in sources:
+        audio = MP3(path)
+        tags = audio.tags
+        if tags is None:
+            raise ValueError(f"Missing identity tags: {path.name}")
+        ufid = tags.get("UFID:http://musicbrainz.org")
+        recording = ufid.data.decode("ascii") if ufid is not None else None
+        if recording is not None and not MBID.fullmatch(recording):
+            raise ValueError(f"Invalid recording identifier: {path.name}")
+        isrc = set(str(s).upper() for s in tags["TSRC"].text) if "TSRC" in tags else set()
+        if any(not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}[0-9]{7}", code) for code in isrc):
+            raise ValueError(f"Invalid ISRC: {path.name}")
+        identities = {row["recording_mbid"] for row in rows if
+                      (recording == row["recording_mbid"] if recording is not None
+                       else bool(isrc) and isrc.issubset(row["isrcs"]))}
+        if len(identities) != 1:
+            raise ValueError(f"Missing or ambiguous recording match: {path.name}")
+        identity = identities.pop()
+        for row in rows:
+            if row["recording_mbid"] != identity:
+                continue
+            if isrc and row["isrcs"] and not isrc.issubset(row["isrcs"]):
+                raise ValueError(f"Conflicting ISRC: {path.name}")
+            if row["duration"] is None or abs(audio.info.length - row["duration"]) > 2:
+                raise ValueError(f"Recording duration mismatch: {path.name}")
+        if identity in by_recording:
+            raise ValueError(f"Multiple selected files match one recording: {path.name}")
+        by_recording[identity] = path
+    if set(by_recording) != {row["recording_mbid"] for row in rows}:
+        raise ValueError("Select one matching MP3 for every distinct recording.")
+    return {f"{index:03d} - {safe_filename_component(row['name'])}.mp3": by_recording[row["recording_mbid"]]
+            for index, row in enumerate(rows, 1)}
+
+
+def catalog_export_metadata(files, manifest):
+    """Use only verified catalog rows, not renderer-supplied tags."""
+    return {name: {**row, "isrc": row["isrcs"][0] if len(row["isrcs"]) == 1 else None}
+            for name, row in zip(files, manifest["tracks"], strict=True)}
+
+
+def catalog_manifest_for_selection(payload):
+    from musicbrainz_preview import catalog_manifest
+
+    url, expected = payload.get("url"), payload.get("catalog_url")
+    if not isinstance(url, str) or not isinstance(expected, str) or not validate_spotify_input(url)[0]:
+        raise ValueError("Invalid catalog selection.")
+    if SPOTDL_OFFICIAL:
+        manifest = direct_spotdl_manifest(url)
+        if manifest["catalog_url"] != expected:
+            raise ValueError("Catalog selection changed; refresh the track list.")
+        return manifest
+    preview = fetch_spotify_preview(url)
+    if preview.get("type") == "artist":
+        return catalog_manifest(preview, expected)
+    if preview.get("catalog_url") != expected:
+        raise ValueError("Catalog selection changed; refresh the track list.")
+    return catalog_manifest(preview)
+
+
+def catalog_export_plan(payload):
+    from mutagen import MutagenError
+
+    files, destination, fmt = local_export_plan(payload)
+    try:
+        manifest = catalog_manifest_for_selection(payload)
+        files = (spotdl_export_files if manifest.get("source") == "spotdl" else catalog_export_files)(manifest, files.values())
+    except (MutagenError, UnicodeError) as exc:
+        raise ValueError("Unreadable audio or identity tags.") from exc
+    metadata = catalog_export_metadata(files, manifest)
+    if manifest.get("source") == "spotdl":
+        for row in metadata.values():
+            row["spotify_manifest_url"] = row["url"]
+    return files, destination, fmt, metadata, manifest
+
+
+def catalog_layout_plan(payload, destination, files, metadata, manifest):
+    """Use v3.7 layout profiles and naming; reserve names without overwriting."""
+    layout = payload["layout"]
+    fmt = payload["format"]
+    if not isinstance(layout, str) or layout not in OUTPUT_LAYOUTS:
+        raise ValueError("Invalid output layout.")
+    plan = choose_download_plan(manifest["canonical_url"], manifest["title"],
+                                manifest["entity_type"] if manifest.get("source") == "spotdl" else
+                                "album" if manifest["catalog_url"].startswith("https://musicbrainz.org/release/") else "track",
+                                destination, layout, export_format=fmt)
+    folder = plan["archive_root"]
+    names, tags, reserved = {}, {}, {}
+    def component(value, fallback):
+        return safe_folder_name(str(value or fallback))
+    for old, source in files.items():
+        row = metadata[old]
+        artist = component((row.get("artists") or [None])[0], "Unknown artist")
+        album_artist = component((row.get("album_artist") or [artist])[0], "Unknown artist")
+        album = component(row.get("album_name"), "Unknown album")
+        directory = layout_directory(folder, layout, album, artist, album_artist)
+        if directory.resolve() != directory or not path_is_within(directory, folder) or any(path_is_within(directory, p) for p in (BASE_DIR, DATA_ROOT)):
+            raise ValueError("Output folder escapes selected destination.")
+        track, disc = row.get("track_number"), row.get("disc_number") or 1
+        multi = disc > 1 or (row.get("disc_count") or 1) > 1
+        prefix = (f"{disc}-{track:02d} " if multi else f"{track:02d} ") if track else ""
+        if manifest.get("source") == "spotdl":
+            prefix = f"{row['list_position']:03d} - "
+        stem = safe_filename_component(prefix + row["name"])
+        if stem.split(".", 1)[0].upper() in WINDOWS_RESERVED_NAMES:
+            stem = "_" + stem
+        directory_key = str(directory).casefold()
+        if directory_key not in reserved:
+            reserved[directory_key] = {p.name.casefold() for p in directory.iterdir()} if directory.is_dir() else set()
+        used = reserved[directory_key]
+        name, n = stem + "." + fmt, 2
+        while name.casefold() in used:
+            name = f"{stem} ({n}).{fmt}"
+            n += 1
+        used.add(name.casefold())
+        relative = (directory / name).relative_to(folder).as_posix()
+        names[relative], tags[relative] = source, row
+    plan.update(catalog_url=manifest["catalog_url"], export_slots=dict(zip(names, files, strict=True)),
+                reuse=payload.get("reuse", False), refresh_tags=payload.get("refresh_tags", False))
+    return folder, names, tags, plan
+
+
+def run_catalog_online_export(payload, folder, fmt, ffmpeg):
+    from commons_audio import acquire
+
+    def canceled():
+        with exports_lock:
+            return exports[LOCAL_EXPORT_JOB].get("cancel_requested", False)
+
+    try:
+        temporary = tempfile.TemporaryDirectory(prefix="ttf-commons-")
+        with temporary as temp:
+            if canceled():
+                raise InterruptedError("Acquisition canceled.")
+            manifest = catalog_manifest_for_selection(payload)
+            spotify = manifest.get("source") == "spotdl"
+            identity = "url" if spotify else "recording_mbid"
+            if len({row[identity] for row in manifest["tracks"]}) != len(payload["commons_urls"]):
+                raise ValueError("Provide one Commons source per distinct track.")
+            if spotify and any(not row["isrcs"] for row in manifest["tracks"]):
+                raise ValueError("Commons acquisition requires an ISRC for each Spotify track.")
+            paths, evidence = acquire(payload["commons_urls"], Path(temp), canceled)
+            files = (spotdl_export_files(manifest, paths, require_isrc=True) if spotify
+                     else catalog_export_files(manifest, paths))
+            metadata = catalog_export_metadata(files, manifest)
+            if spotify:
+                for row in metadata.values():
+                    row["spotify_manifest_url"] = row["url"]
+            plan = None
+            if "layout" in payload:
+                folder, files, metadata, plan = catalog_layout_plan(payload, folder, files, metadata, manifest)
+            if canceled():
+                raise InterruptedError("Acquisition canceled.")
+            evidence_name = f"sources-{uuid.uuid4().hex}.json" if plan is not None else "sources.json"
+            with (folder / evidence_name).open("x", encoding="utf-8") as output:
+                json.dump({"sources": evidence, "outputs": {str(Path(name).with_suffix("." + fmt)): path.name for name, path in files.items()},
+                           "catalog_url": payload["catalog_url"]}, output, indent=2)
+            with exports_lock:
+                exports[LOCAL_EXPORT_JOB].update(total=len(files), current="", folder=str(folder), phase="converting")
+            run_export(LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg, cleanup=temporary.cleanup, bitrate=payload.get("bitrate", "auto"), metadata=metadata, index_plan=plan)
+    except Exception as exc:
+        with exports_lock:
+            state = exports[LOCAL_EXPORT_JOB]
+            state.update(status="canceled" if state.get("cancel_requested") or isinstance(exc, InterruptedError) else "error", current="")
+            if state["status"] == "error":
+                state["errors"].append(str(exc))
+
+
+@app.post("/api/local-export")
+def api_local_export():
+    try:
+        payload = request.get_json(silent=True)
+        metadata = None
+        plan = None
+        if isinstance(payload, dict) and "reuse" in payload and (type(payload["reuse"]) is not bool or "layout" not in payload):
+            raise ValueError("Invalid reuse option.")
+        if isinstance(payload, dict) and "layout" in payload and (not isinstance(payload["layout"], str) or payload["layout"] not in OUTPUT_LAYOUTS or not DESKTOP_PREVIEW_CATALOG or not ({"catalog_url", "manifest_path"} & payload.keys())):
+            raise ValueError("Invalid catalog output layout.")
+        if isinstance(payload, dict) and "refresh_tags" in payload and (type(payload["refresh_tags"]) is not bool or
+                (payload["refresh_tags"] and (payload.get("format") != "mp3" or payload.get("reuse") is not True or "layout" not in payload))):
+            raise ValueError("Invalid tag refresh option.")
+        online = isinstance(payload, dict) and "commons_urls" in payload
+        if isinstance(payload, dict) and "manifest_path" in payload:
+            if not DESKTOP_PREVIEW_CATALOG or online or "url" in payload or "catalog_url" in payload or "layout" not in payload or payload.get("refresh_tags"):
+                raise ValueError("Invalid spotDL manifest export.")
+            files, destination, fmt, metadata, manifest = spotdl_export_plan(payload)
+        elif online:
+            from commons_audio import titles
+            if not DESKTOP_PREVIEW_CATALOG or payload.get("format") not in AUDIO_FORMATS or "files" in payload or not all(isinstance(payload.get(k), str) for k in ("url", "catalog_url")):
+                raise ValueError("Invalid online catalog export.")
+            titles(payload["commons_urls"])
+            destination = local_export_destination(payload.get("destination"))
+            fmt = payload["format"]
+        elif isinstance(payload, dict) and ('url' in payload or 'catalog_url' in payload):
+            if not DESKTOP_PREVIEW_CATALOG:
+                raise ValueError('Catalog export is not enabled.')
+            files, destination, fmt, metadata, manifest = catalog_export_plan(payload)
+        else:
+            files, destination, fmt = local_export_plan(payload)
+        bitrate = validate_export_bitrate(fmt, payload.get("bitrate", "auto"))
+    except (ValueError, TypeError, OSError) as exc:
+        return jsonify({"error": str(exc)}), 400
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return jsonify({"error": "FFmpeg not available."}), 503
+    with exports_lock:
+        if desktop_export_closing or exports.get(LOCAL_EXPORT_JOB, {}).get("status") == "running":
+            return jsonify({"error": "Export already running or closing."}), 409
+        if DESKTOP_PREVIEW_CATALOG:
+            with jobs_lock:
+                if any(job["status"] in RUNNING_STATUSES for job in jobs.values()):
+                    return jsonify({"error": "Finish the current download first."}), 409
+        try:
+            if "layout" in payload:
+                folder = destination
+                if not online:
+                    folder, files, metadata, plan = catalog_layout_plan(payload, destination, files, metadata, manifest)
+            else:
+                folder = destination / f"Track to File {fmt.upper()} - {uuid.uuid4().hex[:12]}"
+                folder.mkdir(exist_ok=False)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return jsonify({"error": str(exc)}), 400
+        exports[LOCAL_EXPORT_JOB] = dict(status="running", format=fmt, bitrate=bitrate, folder=str(folder), total=len(payload["commons_urls"]) if online else len(files), completed=0, reused=0, errors=[], events=[], phase="acquiring" if online else "converting", current="Acquiring Commons audio" if online else "")
+        target, args = (run_catalog_online_export, (payload, folder, fmt, ffmpeg)) if online else (run_export, (LOCAL_EXPORT_JOB, files, folder, fmt, ffmpeg))
+        threading.Thread(target=target, args=args, kwargs={} if online else {"bitrate": bitrate, "metadata": metadata, "index_plan": plan}, daemon=True).start()
+    return jsonify({"ok": True})
+
+
+def desktop_library_entry(key, entry):
+    """Explicit desktop index membership only; never scan a shared directory."""
+    fmt = entry.get("export_format")
+    raw = entry.get("destination_root")
+    layout = entry.get("layout")
+    content = entry.get("content_folder")
+    if not isinstance(fmt, str) or fmt not in AUDIO_FORMATS or not key.startswith(f"desktop-export:{fmt}:") or not isinstance(layout, str) or layout not in OUTPUT_LAYOUTS:
+        return None
+    if not isinstance(raw, str) or not Path(raw).is_absolute() or not isinstance(content, str):
+        return None
+    if content and (content in {".", ".."} or Path(content).name != content or "/" in content or "\\" in content):
+        return None
+    if bool(content) != (layout in DEDICATED_LAYOUTS):
+        return None
+    root = Path(raw)
+    folder = root / content
+    if folder.resolve() != folder or any(path_is_within(folder, p) for p in (BASE_DIR, DATA_ROOT)):
+        return None
+    files = entry.get("files")
+    if not isinstance(files, list):
+        return None
+    present = set()
+    tracked = set()
+    for value in files:
+        if not isinstance(value, str) or Path(value).is_absolute() or ".." in Path(value).parts:
+            continue
+        candidate = root / value
+        if candidate.suffix.lower() != "." + fmt or not path_is_within(candidate, folder) or candidate.resolve() != candidate:
+            continue
+        tracked.add(value)
+        if candidate.is_file():
+            present.add(value)
+    if not tracked:
+        return None
+    return dict(id=key, title=str(entry.get("title") or folder.name), format=fmt,
+                layout=layout, folder=str(folder), available=len(present), tracked=len(tracked),
+                can_open=folder.is_dir())
+
+
+@app.get("/api/local-export/library")
+def api_desktop_library():
+    try:
+        entries = [item for key, entry in load_index().items() if (item := desktop_library_entry(key, entry)) is not None]
+    except (OSError, RuntimeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 500
+    return jsonify({"entries": sorted(entries, key=lambda item: (item["title"].casefold(), item["id"]))})
+
+
+@app.post("/api/local-export/folder")
+def api_desktop_folder():
+    payload = request.get_json(silent=True)
+    key = payload.get("id") if isinstance(payload, dict) else None
+    if not isinstance(key, str):
+        return jsonify({"error": "Invalid library entry."}), 400
+    try:
+        item = desktop_library_entry(key, load_index().get(key, {}))
+    except (OSError, RuntimeError, ValueError) as exc:
+        return jsonify({"error": str(exc)}), 500
+    if item is None or not item["can_open"]:
+        return jsonify({"error": "Export folder unavailable."}), 404
+    return jsonify({"folder": item["folder"]})
+
+
+@app.get("/api/local-export")
+def api_local_export_status():
+    return api_export_status(LOCAL_EXPORT_JOB)
+
+
+@app.post("/api/local-export/cancel")
+def api_local_export_cancel():
+    with exports_lock:
+        state = exports.get(LOCAL_EXPORT_JOB, {})
+        if state.get("status") != "running":
+            return jsonify({"error": "No active export."}), 409
+        state["cancel_requested"] = True
     return jsonify({"ok": True})
 
 
@@ -3082,7 +3967,7 @@ def api_export_status(job_id):
         state = exports.get(job_id)
         if not state:
             return jsonify({"status": "idle"})
-        return jsonify({**state, "errors": list(state["errors"])})
+        return jsonify({**state, "errors": list(state["errors"]), "events": list(state.get("events", []))})
 
 
 @app.post("/api/export/<job_id>/open")
@@ -3237,6 +4122,8 @@ def api_library():
         return jsonify({"error": str(exc)}), 409
     rows: list[dict[str, Any]] = []
     for key, entry in index.items():
+        if entry.get("export_format"):
+            continue
         folder = entry_open_folder(entry)
         if not folder.exists():
             continue
@@ -3405,9 +4292,37 @@ if __name__ == "__main__":
     if SESSION_TOKEN is not None:
         from waitress import create_server
 
+        if DESKTOP_EXPORT_TEST:
+            from desktop.export_fixture import seed_fixture, verify_fixture
+
+            original_hashes = seed_fixture(sys.modules[__name__])
         server = create_server(app, host=HOST, port=0, threads=8)
         PORT = int(server.effective_port)
         print(f"TTF_DESKTOP_PORT={PORT}", flush=True)
+        if DESKTOP_SPIKE:
+            # Parent owns stdin. EOF also handles a crashed desktop parent.
+            def parent_lifetime():
+                global desktop_export_closing
+                sys.stdin.buffer.read()
+                if DESKTOP_EXPORT_TEST or DESKTOP_LOCAL_EXPORT or DESKTOP_PREVIEW_CATALOG:
+                    # Reject new exports atomically, then let accepted work finish.
+                    with exports_lock:
+                        desktop_export_closing = True
+                        active_at_close = any(state["status"] == "running" for state in exports.values())
+                    while True:
+                        with exports_lock, jobs_lock:
+                            if not any(state["status"] == "running" for state in exports.values()) and not any(job["status"] in RUNNING_STATUSES for job in jobs.values()):
+                                break
+                        time.sleep(0.02)
+                    if DESKTOP_EXPORT_TEST:
+                        try:
+                            verify_fixture(sys.modules[__name__], original_hashes, active_at_close)
+                        except Exception as exc:
+                            print(f"Export smoke failed: {exc}", file=sys.stderr, flush=True)
+                            os._exit(1)
+                os._exit(0)
+
+            threading.Thread(target=parent_lifetime, daemon=True).start()
         server.run()
     else:
         threading.Thread(target=open_browser_when_ready, daemon=True).start()

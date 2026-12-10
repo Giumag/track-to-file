@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'">
+  <title>Track to File — Local conversion</title>
+  <link rel="stylesheet" href="local-preview.css">
+  <script defer src="local-preview-i18n.js"></script>
+  <script defer src="local-preview.js"></script>
+</head>
+<body>
+  <header><span class="brand">Track to File</span><span class="mode">Offline preview</span></header>
+  <main>
+    <h1>Convert audio files</h1>
+    <p class="intro">Convert MP3 files you own or have permission to use. Your originals remain unchanged.</p>
+    <section aria-labelledby="conversion-title">
+      <h2 id="conversion-title">Local conversion</h2>
+      <label for="format">Output format</label>
+      <select id="format">
+        <option value="mp3">MP3</option><option value="wav" selected>WAV</option><option value="flac">FLAC</option><option value="m4a">M4A (AAC)</option>
+        <option value="opus">Opus</option><option value="ogg">OGG (Vorbis)</option><option value="aiff">AIFF</option>
+      </select>
+      <div id="mp3Quality" hidden>
+        <label for="mp3Bitrate">MP3 quality</label>
+        <select id="mp3Bitrate">
+          <option value="auto" id="mp3Auto">Auto · original</option>
+          <option value="128k">128 kbps</option><option value="192k">192 kbps</option>
+          <option value="256k">256 kbps</option><option value="320k">320 kbps</option>
+        </select>
+        <p class="hint">MP3 re-encoding does not improve the source quality.</p>
+      </div>
+      <p class="hint">Lossless output does not restore audio quality lost in the MP3 source.</p>
+      <button id="convert" disabled>Choose MP3 files…</button>
+      <p id="status" role="status" aria-live="polite">Ready.</p>
+    </section>
+    <p class="hint">Select up to 500 files, choose an output folder, then confirm. To cancel an active batch, use File → Cancel export after current file.</p>
+    <footer>Online acquisition is not available in this experimental build. All conversion runs on this computer.</footer>
+  </main>
+</body>
+</html>

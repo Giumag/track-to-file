@@ -1,4 +1,5 @@
 const $ = (id) => document.getElementById(id);
+const ui = (it, en) => document.documentElement.lang === 'en' ? en : it;
 
 const urlInput = $('spotifyUrl');
 const pasteBtn = $('pasteBtn');
@@ -6,6 +7,11 @@ const clearUrlBtn = $('clearUrlBtn');
 const startBtn = $('startBtn');
 const errorBox = $('errorBox');
 const previewCard = $('previewCard');
+const previewFixture = document.body.dataset.previewFixture === 'true';
+const previewCatalog = document.body.dataset.previewCatalog === 'true';
+const downloadEnabled = document.body.dataset.downloadEnabled === 'true';
+const previewOnly = previewFixture || (previewCatalog && !downloadEnabled);
+const previewStatus = $('previewStatus');
 const previewImage = $('previewImage');
 const previewTitle = $('previewTitle');
 const previewType = $('previewType');
@@ -94,20 +100,20 @@ const preferenceKeys = {
 };
 
 const typeLabels = {
-  track: 'Brano',
+  track: ui("Brano", "Track"),
   album: 'Album · EP · Compilation',
   playlist: 'Playlist',
-  artist: 'Artista',
+  artist: ui("Artista", "Artist"),
   music: 'Spotify'
 };
 
 const layoutLabels = {
-  content: 'Cartella contenuto',
-  flat: 'File direttamente',
+  content: ui("Cartella contenuto", "Content folder"),
+  flat: ui("File direttamente", "Files directly"),
   album: 'Album',
-  artist: 'Artista',
-  artist_album: 'Artista / Album',
-  content_artist_album: 'Contenuto / Artista / Album'
+  artist: ui("Artista", "Artist"),
+  artist_album: ui("Artista / Album", "Artist / Album"),
+  content_artist_album: ui("Contenuto / Artista / Album", "Content / Artist / Album")
 };
 
 const dedicatedLayouts = new Set(['content', 'content_artist_album']);
@@ -151,9 +157,9 @@ function updateDestinationStatus(message = '') {
   }
   const current = destinationPath.value.trim();
   if (!current || normalizedPathText(current) === normalizedPathText(defaultDestination)) {
-    destinationStatus.textContent = 'Destinazione predefinita dell’app';
+    destinationStatus.textContent = ui("Destinazione predefinita dell’app", "Default application destination");
   } else {
-    destinationStatus.textContent = 'Cartella personalizzata';
+    destinationStatus.textContent = ui("Cartella personalizzata", "Custom folder");
   }
 }
 
@@ -189,29 +195,29 @@ function formatElapsed(totalSeconds) {
 
 function labelForStatus(status) {
   return {
-    queued: 'In coda…',
-    resolving: 'Identifico il contenuto…',
-    running: 'Download in corso…',
-    canceling: 'Sto annullando…',
-    canceled: 'Download annullato',
-    done: 'Download completato',
-    partial: 'Completato con alcuni errori',
-    error: 'Download fallito'
+    queued: ui("In coda…", "Queued…"),
+    resolving: ui("Identifico il contenuto…", "Identifying content…"),
+    running: ui("Download in corso…", "Downloading…"),
+    canceling: ui("Sto annullando…", "Canceling…"),
+    canceled: ui("Download annullato", "Download canceled"),
+    done: ui("Download completato", "Download complete"),
+    partial: ui("Completato con alcuni errori", "Completed with some errors"),
+    error: ui("Download fallito", "Download failed")
   }[status] || status;
 }
 
 function subtitleForStatus(status, count, failedCount = 0, expectedCount = 0, presentCount = 0, searchDone = 0, matchedCount = 0, legacyCount = 0) {
-  const coverage = expectedCount ? `${presentCount}/${expectedCount} voci Spotify presenti` : '';
-  const searchProgress = searchDone ? `${searchDone} tracce analizzate, ${matchedCount} con sorgente verificata` : '';
+  const coverage = expectedCount ? ui(`${presentCount}/${expectedCount} voci Spotify presenti`, `${presentCount}/${expectedCount} Spotify entries present`) : '';
+  const searchProgress = searchDone ? ui(`${searchDone} tracce analizzate, ${matchedCount} con sorgente verificata`, `${searchDone} tracks checked, ${matchedCount} verified sources`) : '';
   return {
-    queued: 'Il motore sta per partire.',
-    resolving: searchProgress || (expectedCount ? `Manifest Spotify: ${expectedCount} voci. Verifico titolo, artista, versione e durata.` : 'Recupero il manifest e i metadata Spotify.'),
-    running: coverage ? `${coverage}. Scarico solo sorgenti che superano i controlli di corrispondenza.` : (count ? `${count} file già pronti nella destinazione.` : 'Scarico le sorgenti già verificate.'),
-    canceling: 'Interrompo il processo e lascio intatti i file già completati.',
-    canceled: coverage || `${count} file completati prima dell’annullamento.`,
-    done: coverage ? `${coverage}. Nessuna voce del manifest risulta mancante${legacyCount ? `; ${legacyCount} file legacy sono stati preservati` : ''}.` : `${count} MP3 pronti, numerati e completi di tag.`,
-    partial: coverage ? `${coverage}; ${failedCount || 'alcune'} voci restano mancanti.` : `${count} MP3 pronti; ${failedCount || 'alcune'} tracce non sono state trovate o scaricate.`,
-    error: expectedCount ? `0/${expectedCount} voci Spotify completate oppure il motore ha incontrato un errore.` : 'Nessun file completato oppure il motore ha incontrato un errore.'
+    queued: ui("Il motore sta per partire.", "The engine is about to start."),
+    resolving: searchProgress || (expectedCount ? ui(`Manifest Spotify: ${expectedCount} voci. Verifico titolo, artista, versione e durata.`, `Spotify manifest: ${expectedCount} entries. Checking title, artist, version and duration.`) : ui("Recupero il manifest e i metadata Spotify.", "Retrieving Spotify manifest and metadata.")),
+    running: coverage ? ui(`${coverage}. Scarico solo sorgenti che superano i controlli di corrispondenza.`, `${coverage}. Downloading only sources that pass matching checks.`) : (count ? ui(`${count} file già pronti nella destinazione.`, `${count} files already in the destination.`) : ui("Scarico le sorgenti già verificate.", "Downloading verified sources.")),
+    canceling: ui("Interrompo il processo e lascio intatti i file già completati.", "Stopping the process and preserving completed files."),
+    canceled: coverage || ui(`${count} file completati prima dell’annullamento.`, `${count} files completed before cancellation.`),
+    done: coverage ? `${coverage}. Nessuna voce del manifest risulta mancante${legacyCount ? `; ${legacyCount} file legacy sono stati preservati` : ''}.` : ui(`${count} MP3 pronti, numerati e completi di tag.`, `${count} MP3s ready, numbered and tagged.`),
+    partial: coverage ? ui(`${coverage}; ${failedCount || 'alcune'} voci restano mancanti.`, `${coverage}; ${failedCount || 'some'} entries remain missing.`) : ui(`${count} MP3 pronti; ${failedCount || 'alcune'} tracce non sono state trovate o scaricate.`, `${count} MP3s ready; ${failedCount || 'some'} tracks could not be found or downloaded.`),
+    error: expectedCount ? ui(`0/${expectedCount} voci Spotify completate oppure il motore ha incontrato un errore.`, `0/${expectedCount} Spotify entries completed or the engine encountered an error.`) : ui("Nessun file completato oppure il motore ha incontrato un errore.", "No files completed or the engine encountered an error.")
   }[status] || '';
 }
 
@@ -221,15 +227,15 @@ function pathForDownload(jobId, relativePath) {
 }
 
 const trackStateLabels = {
-  waiting: 'In attesa',
-  searching: 'In ricerca',
-  matched: 'Sorgente trovata',
-  unmatched: 'Da recuperare',
-  downloading: 'In download',
-  ready: 'MP3 pronto',
-  missing: 'Non recuperata',
-  unknown: 'Metadata mancanti',
-  canceled: 'Non completata'
+  waiting: ui("In attesa", "Waiting"),
+  searching: ui("In ricerca", "Searching"),
+  matched: ui("Sorgente trovata", "Source found"),
+  unmatched: ui("Da recuperare", "Missing source"),
+  downloading: ui("In download", "Downloading"),
+  ready: ui("MP3 pronto", "MP3 ready"),
+  missing: ui("Non recuperata", "Missing"),
+  unknown: ui("Metadata mancanti", "Missing metadata"),
+  canceled: ui("Non completata", "Incomplete")
 };
 
 function renderTracks(jobId, tracks, files = [], jobStatus = 'queued') {
@@ -248,8 +254,8 @@ function renderTracks(jobId, tracks, files = [], jobStatus = 'queued') {
   const shown = sourceRows.filter((row) => activeTrackFilter === 'all'
     || (activeTrackFilter === 'ready' ? row.state === 'ready' : row.state !== 'ready'));
   trackSummary.textContent = sourceRows.length
-    ? `${sourceRows.length} voci · ${ready} MP3 pronti · ${pending} da completare`
-    : 'L’elenco completo apparirà dopo la lettura di Spotify, prima del download.';
+    ? ui(`${sourceRows.length} voci · ${ready} MP3 pronti · ${pending} da completare`, `${sourceRows.length} entries · ${ready} MP3s ready · ${pending} pending`)
+    : ui("L’elenco completo apparirà dopo la lettura di Spotify, prima del download.", "The complete track list appears after reading Spotify, before downloading.");
   trackFilters.classList.toggle('hidden', !sourceRows.length);
   for (const button of trackFilters.querySelectorAll('[data-track-filter]')) {
     const selected = button.dataset.trackFilter === activeTrackFilter;
@@ -263,22 +269,22 @@ function renderTracks(jobId, tracks, files = [], jobStatus = 'queued') {
 
   if (!sourceRows.length) {
     const message = ['error', 'canceled'].includes(jobStatus)
-      ? 'Elenco Spotify non disponibile. Controlla il log tecnico per il motivo.'
-      : 'Sto preparando l’elenco delle tracce Spotify…';
+      ? ui("Elenco Spotify non disponibile. Controlla il log tecnico per il motivo.", "Spotify track list unavailable. Check the technical log.")
+      : ui("Sto preparando l’elenco delle tracce Spotify…", "Preparing the Spotify track list…");
     filesBody.innerHTML = `<tr class="empty-row"><td colspan="7">${message}</td></tr>`;
     return;
   }
   if (!shown.length) {
-    filesBody.innerHTML = '<tr class="empty-row"><td colspan="7">Nessuna traccia per questo filtro.</td></tr>';
+    filesBody.innerHTML = `<tr class="empty-row"><td colspan="7">${ui("Nessuna traccia per questo filtro.", "No tracks for this filter.")}</td></tr>`;
     return;
   }
   const fragment = document.createDocumentFragment();
   for (const track of shown) {
     const row = document.createElement('tr');
     row.className = `track-row track-row-${['ready', 'missing', 'unmatched', 'downloading'].includes(track.state) ? track.state : 'waiting'}`;
-    const state = trackStateLabels[track.state] || 'In attesa';
+    const state = trackStateLabels[track.state] || ui("In attesa", "Waiting");
     const link = track.file_path
-      ? `<a class="track-link" href="${pathForDownload(jobId, track.file_path)}" title="Scarica questo MP3">MP3 ↓</a>`
+      ? `<a class="track-link" href="${pathForDownload(jobId, track.file_path)}" title="${ui('Scarica questo MP3', 'Download this MP3')}">MP3 ↓</a>`
       : '<span class="table-empty-action">—</span>';
     row.innerHTML = `
       <td class="track-number">${escapeHtml(track.number || '—')}</td>
@@ -323,8 +329,10 @@ function setPreview(data, sourceUrl) {
   currentPreview = data;
   currentPreviewUrl = sourceUrl;
   previewTitle.textContent = data.title;
+  if (previewFixture) $('previewDetails').textContent = ui("Demo offline · ", "Offline demo · ") + data.canonical_url;
+  if (previewCatalog) $('previewDetails').textContent = (data.source === 'spotdl' ? 'spotDL · ' + data.canonical_url : 'MusicBrainz · ' + data.catalog_url);
   previewType.textContent = typeLabels[data.type] || 'Spotify';
-  if (data.thumbnail) {
+  if (data.thumbnail && !previewOnly) {
     previewImage.src = data.thumbnail;
     previewImage.classList.remove('hidden');
   } else {
@@ -333,53 +341,356 @@ function setPreview(data, sourceUrl) {
   }
   previewCard.classList.remove('hidden');
   previewCard.classList.toggle('no-cover', !data.thumbnail);
+  resetCatalogTracks();
+  if (previewCatalog && (['track', 'album', 'artist'].includes(data.type) || (data.source === 'spotdl' && data.type === 'playlist'))) {
+    $('catalogTracks').classList.remove('hidden');
+    $('catalogTracksBtn').textContent = data.type === 'artist' && data.source !== 'spotdl' ? ui("Elenca pubblicazioni", "List releases") : ui("Elenca tracce", "List tracks");
+  }
   renderLayoutPreview();
 }
 
+let catalogTracksController;
+let selectedCatalogUrl;
+let commonsDiscoverController;
+function resetCommonsDiscovery() {
+  commonsDiscoverController?.abort();
+  $('commonsDiscoverBtn').disabled = false;
+  $('commonsDiscoverStatus').textContent = '';
+  $('commonsCandidates').replaceChildren();
+}
+
+function resetCatalogTracks() {
+  if (!previewCatalog) return;
+  catalogTracksController?.abort();
+  selectedCatalogUrl = null;
+  $('catalogExport').classList.add('hidden');
+  $('catalogRefreshTags').checked = false;
+  $('catalogExportStatus').textContent = '';
+  $('commonsSources').value = '';
+  resetCommonsDiscovery();
+  $('catalogTracks').classList.add('hidden');
+  $('catalogTrackList').replaceChildren();
+  $('catalogTracksStatus').textContent = '';
+  $('catalogTracksBtn').disabled = false;
+}
+
+async function loadCatalogTracks(releaseUrl = null, offset = 0) {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url) return;
+  catalogTracksController?.abort();
+  selectedCatalogUrl = null;
+  const controller = new AbortController();
+  catalogTracksController = controller;
+  $('catalogTracksBtn').disabled = true;
+  $('catalogExport').classList.add('hidden');
+  $('catalogRefreshTags').checked = false;
+  $('catalogExportStatus').textContent = '';
+  $('commonsSources').value = '';
+  resetCommonsDiscovery();
+  $('catalogTrackList').replaceChildren();
+  $('catalogTracksStatus').textContent = ui("Caricamento…", "Loading…");
+  try {
+    const response = await fetch('/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url, manifest: true, ...(releaseUrl ? {catalog_url: releaseUrl} : {offset})}), signal: controller.signal});
+    const data = await response.json();
+    if (controller.signal.aborted || currentPreview !== preview || urlInput.value.trim() !== url) return;
+    if (!response.ok) throw Error(data.error || ui("Catalogo non disponibile", "Catalog unavailable"));
+    if (data.catalog_url !== (releaseUrl || preview.catalog_url)) throw Error(ui("Catalogo cambiato; aggiorna l’anteprima", "Catalog changed; refresh preview"));
+    if (preview.type === 'artist' && preview.source !== 'spotdl' && !releaseUrl) {
+      for (const release of data.releases) {
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'input-action';
+        button.textContent = [release.title, release.date, release.country, release.disambiguation].filter(Boolean).join(' · ');
+        button.addEventListener('click', () => loadCatalogTracks(release.catalog_url));
+        li.append(button);
+        $('catalogTrackList').append(li);
+      }
+      for (const [label, page] of [[ui("Precedente", "Previous"), offset > 0 ? Math.max(0, offset - 25) : null], [ui("Successiva", "Next"), data.next_offset]]) {
+        if (page === null) continue;
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = label;
+        button.addEventListener('click', () => loadCatalogTracks(null, page));
+        li.append(button);
+        $('catalogTrackList').append(li);
+      }
+      $('catalogTracksStatus').textContent = `${data.release_count} · MusicBrainz · ${ui('Pubblicazioni', 'Releases')}`;
+      return;
+    }
+    selectedCatalogUrl = data.catalog_url;
+    for (const track of data.tracks) {
+      const li = document.createElement('li');
+      const number = track.disc_number ? `${track.disc_number}-${track.track_number} · ` : '';
+      li.textContent = number + track.name + (track.artists.length ? ' — ' + track.artists.join(', ') : '');
+      $('catalogTrackList').append(li);
+    }
+    $('catalogTracksStatus').textContent = `${releaseUrl ? data.title + " · " : ""}${data.track_count} · ${data.source === 'spotdl' ? 'spotDL' : 'MusicBrainz'} · ${ui('Solo metadati', 'Metadata only')}`;
+    if (window.trackToFileLocal?.convertCatalog) $('catalogExport').classList.remove('hidden');
+  } catch (error) {
+    if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksStatus').textContent = ui("Elenco non disponibile: ", "List unavailable: ") + error.message;
+  } finally {
+    if (!controller.signal.aborted && currentPreview === preview) $('catalogTracksBtn').disabled = false;
+  }
+}
+if (previewCatalog) $('catalogTracksBtn').addEventListener('click', () => loadCatalogTracks());
+
+if (previewCatalog) $('commonsDiscoverBtn').addEventListener('click', async () => {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  const catalogUrl = selectedCatalogUrl;
+  if (!catalogUrl) return;
+  resetCommonsDiscovery();
+  const controller = new AbortController();
+  commonsDiscoverController = controller;
+  const current = () => !controller.signal.aborted && currentPreview === preview && selectedCatalogUrl === catalogUrl && urlInput.value.trim() === url;
+  $('commonsDiscoverBtn').disabled = true;
+  $('commonsDiscoverStatus').textContent = ui("Ricerca…", "Searching…");
+  try {
+    const response = await fetch('/api/preview', {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({url, catalog_url: catalogUrl, discover: true}), signal: controller.signal});
+    const data = await response.json();
+    if (!current()) return;
+    if (!response.ok) throw Error(data.error || ui("Ricerca non disponibile", "Search unavailable"));
+    if (data.catalog_url !== catalogUrl) throw Error(ui("Catalogo cambiato; aggiorna l’anteprima", "Catalog changed; refresh preview"));
+    for (const candidate of data.candidates) {
+      const li = document.createElement('li');
+      const label = document.createElement('span');
+      label.textContent = candidate.title + ' · CC0 · ' + Math.ceil(candidate.bytes / 1024) + ' KiB ';
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'input-action';
+      add.textContent = ui("Seleziona", "Select");
+      add.addEventListener('click', () => {
+        if (!current()) return;
+        const field = $('commonsSources');
+        const selected = field.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        if (!selected.includes(candidate.page) && selected.length < 20) field.value = [...selected, candidate.page].join('\n');
+        add.disabled = field.value.split(/\r?\n/).includes(candidate.page);
+      });
+      li.append(label, add);
+      $('commonsCandidates').append(li);
+    }
+    $('commonsDiscoverStatus').textContent = data.candidates.length
+      ? `${data.candidates.length} ${ui('candidati da verificare', 'candidates to review')}` + (data.limited ? ui(" · risultati limitati", " · limited results") : '')
+      : ui("Nessun candidato in questa ricerca", "No candidates in this search");
+  } catch (error) {
+    if (current()) $('commonsDiscoverStatus').textContent = ui("Ricerca non disponibile: ", "Search unavailable: ") + error.message;
+  } finally {
+    if (current()) $('commonsDiscoverBtn').disabled = false;
+  }
+});
+
+async function exportCatalog(online = false) {
+  const preview = currentPreview;
+  const url = urlInput.value.trim();
+  if (!preview || currentPreviewUrl !== url || $('catalogExport').classList.contains('hidden')) return;
+  const catalogUrl = selectedCatalogUrl;
+  if (!catalogUrl) return;
+  const sources = online ? $('commonsSources').value.split(/\r?\n/).map(s => s.trim()).filter(Boolean) : null;
+  if (online && (!sources.length || sources.length > 20)) {
+    $('catalogExportStatus').textContent = ui("Inserisci 1–20 link Commons", "Enter 1–20 Commons links");
+    return;
+  }
+  const buttons = [$('catalogExportBtn'), $('commonsExportBtn')];
+  if (buttons.some(button => button.disabled)) return;
+  buttons.forEach(button => button.disabled = true);
+  $('catalogExportStatus').textContent = online ? ui("Conferma sorgenti e destinazione", "Confirm sources and destination") : ui("Seleziona i file e conferma", "Select files and confirm");
+  try {
+    const format = $('catalogExportFormat').value;
+    const quality = format === 'mp3' ? $('catalogBitrate').value : 'auto';
+    const layout = $('catalogLayout').value;
+    const reuse = $('catalogReuse').checked;
+    const refresh = format === 'mp3' && reuse && $('catalogRefreshTags').checked;
+    const result = await (online ? window.trackToFileLocal.convertCatalogOnline(format, url, catalogUrl, sources, quality, layout, reuse, refresh) : window.trackToFileLocal.convertCatalog(format, url, catalogUrl, quality, layout, reuse, refresh));
+    if (currentPreview === preview && selectedCatalogUrl === catalogUrl && currentPreviewUrl === url)
+      $('catalogExportStatus').textContent = ({done: ui("Completato", "Done"), canceled: ui("Annullato", "Canceled"), partial: ui("Parziale", "Partial"), busy: ui("In corso", "Busy")})[result] || ui("Errore", "Error");
+  } catch (error) {
+    if (currentPreview === preview && selectedCatalogUrl === catalogUrl) $('catalogExportStatus').textContent = ui("Errore: ", "Error: ") + error.message;
+  } finally { buttons.forEach(button => button.disabled = false); void refreshExportLibrary(); }
+}
+async function refreshExportLibrary() {
+  const api = window.trackToFileLocal;
+  if (!previewCatalog || !api?.library) return;
+  const list = $('exportLibraryList'), status = $('exportLibraryStatus');
+  try {
+    const data = await api.library();
+    list.replaceChildren();
+    $('retryCatalogJob').disabled = !data.canRetry;
+    for (const entry of data.entries) {
+      const li = document.createElement('li');
+      const title = document.createElement('span');
+      title.textContent = `${entry.title} · ${entry.format.toUpperCase()} · ${entry.available}/${entry.tracked} `;
+      title.title = entry.folder;
+      const button = document.createElement('button');
+      button.type = 'button'; button.className = 'input-action';
+      button.textContent = ui("Apri cartella", "Open folder"); button.disabled = !entry.can_open;
+      button.addEventListener('click', async () => {
+        try { await api.openExportFolder(entry.id); }
+        catch (error) { status.textContent = error.message; }
+      });
+      li.append(title, button); list.append(li);
+    }
+    status.textContent = data.entries.length ? '' : ui("Nessuna esportazione indicizzata", "No indexed exports");
+  } catch (error) { status.textContent = error.message; $('retryCatalogJob').disabled = true; }
+}
+// Read the parent's existing polling snapshot; never expose its worker capability.
+let lastExportSnapshot = '';
+let lastExportBusy = false;
+async function refreshExportJob() {
+  const api = window.trackToFileLocal;
+  if (!previewCatalog || !api?.exportJob) return;
+  try {
+    const job = await api.exportJob();
+    const snapshot = JSON.stringify(job);
+    if (snapshot === lastExportSnapshot) return;
+    lastExportSnapshot = snapshot;
+    if (lastExportBusy && !job.busy) void refreshExportLibrary();
+    lastExportBusy = job.busy;
+    if (job.status === 'idle') return;
+    $('exportJobPanel').classList.remove('hidden');
+    const labels = {preparing: ui("Preparazione", "Preparing"), running: ui("In corso", "Running"),
+      done: ui("Completato", "Done"), partial: ui("Parziale", "Partial"), canceled: ui("Annullato", "Canceled"), error: ui("Errore", "Error")};
+    const acquiring = job.status === 'running' && job.phase === 'acquiring';
+    const progress = $('exportJobProgress');
+    if (acquiring || job.status === 'preparing') progress.removeAttribute('value');
+    else { progress.max = Math.max(1, job.total || 0); progress.value = job.completed || 0; }
+    $('exportJobStatus').textContent = `${labels[job.status] || job.status} · ${job.format.toUpperCase()}` +
+      (acquiring || job.status === 'preparing' ? '' : ` · ${job.completed || 0}/${job.total || 0} · ${job.reused || 0} ${ui('riutilizzati', 'reused')} · ${job.refreshed || 0} ${ui('tag aggiornati', 'tags updated')}`);
+    $('exportJobCurrent').textContent = acquiring ? ui("Acquisizione sorgenti", "Acquiring sources") : (job.current || '');
+    $('cancelExportJob').disabled = !job.canCancel;
+    $('exportJobCancelStatus').textContent = job.status === 'running' && job.cancelPending
+      ? ui("Annullamento richiesto, attendo il prossimo punto sicuro", "Cancel requested, waiting for a safe boundary") : '';
+    const results = {converted: ui("Creato", "Created"), reused: ui("Riutilizzato", "Reused"), refreshed: ui("Tag aggiornati", "Tags updated")};
+    $('exportJobLog').textContent = [...(job.events || []).map(event => `${results[event.result] || event.result}: ${event.name}`),
+      ...(job.errors || []).map(error => `${ui('Errore', 'Error')}: ${error}`)].join('\n');
+  } catch (error) {
+    $('cancelExportJob').disabled = true;
+    if (!$('exportJobPanel').classList.contains('hidden')) $('exportJobCancelStatus').textContent = error.message;
+  } finally { window.setTimeout(refreshExportJob, 500); }
+}
+const spotifyConfig = $('spotifyConfig');
+if (spotifyConfig) {
+  spotifyConfig.addEventListener('submit', async event => {
+    event.preventDefault();
+    const button = spotifyConfig.querySelector('button');
+    if (button.disabled || !window.trackToFileLocal?.configureSpotify) return;
+    const values = ['spotifyClientId', 'spotifyClientSecret', 'spotifyAccessToken'].map(id => $(id).value);
+    spotifyConfig.reset();
+    button.disabled = true;
+    const status = $('spotifyConfigStatus');
+    try {
+      status.textContent = ui("Configurazione locale…", "Local setup…");
+      await window.trackToFileLocal.configureSpotify(...values);
+    } catch (_) {
+      status.textContent = ui("Configurazione non riuscita. Verifica i dati e termina eventuali esportazioni.", "Setup failed. Check credentials and finish any exports.");
+    } finally { button.disabled = false; }
+  });
+}
+if (previewCatalog) {
+  $('cancelExportJob').addEventListener('click', async () => {
+    const button = $('cancelExportJob');
+    button.disabled = true;
+    try { await window.trackToFileLocal.cancelExport(); }
+    catch (error) { lastExportSnapshot = ''; $('exportJobCancelStatus').textContent = error.message; }
+  });
+  void refreshExportJob();
+  $('refreshExportLibrary').addEventListener('click', refreshExportLibrary);
+  $('retryCatalogJob').addEventListener('click', async () => {
+    const button = $('retryCatalogJob');
+    button.disabled = true;
+    try { await window.trackToFileLocal.retryCatalog(); }
+    catch (error) { $('exportLibraryStatus').textContent = error.message; }
+    finally { await refreshExportLibrary(); }
+  });
+  void refreshExportLibrary();
+  const format = $('localConvertFormat'), quality = $('localConvertBitrate'), button = $('localConvertBtn');
+  format.addEventListener('change', () => { $('localConvertQuality').hidden = format.value !== 'mp3'; });
+  button.addEventListener('click', async () => {
+    if (!window.trackToFileLocal || button.disabled) return;
+    button.disabled = format.disabled = quality.disabled = true;
+    $('localConvertStatus').textContent = ui("Seleziona i file e conferma", "Select files and confirm");
+    try {
+      const result = await window.trackToFileLocal.convert(format.value, format.value === 'mp3' ? quality.value : 'auto');
+      $('localConvertStatus').textContent = ({done: ui("Completato", "Done"), canceled: ui("Annullato", "Canceled"), partial: ui("Parziale", "Partial"), busy: ui("In corso", "Busy")})[result] || ui("Errore", "Error");
+    } catch (error) {
+      $('localConvertStatus').textContent = ui("Errore: ", "Error: ") + error.message;
+    } finally { button.disabled = format.disabled = quality.disabled = false; void refreshExportLibrary(); }
+  });
+  const syncTagRefresh = () => {
+    const mp3 = $('catalogExportFormat').value === 'mp3';
+    $('catalogMp3Quality').hidden = !mp3;
+    const checkbox = $('catalogRefreshTags');
+    checkbox.disabled = !mp3 || !$('catalogReuse').checked;
+    if (checkbox.disabled) checkbox.checked = false;
+  };
+  $('catalogExportFormat').addEventListener('change', syncTagRefresh);
+  $('catalogReuse').addEventListener('change', syncTagRefresh);
+  syncTagRefresh();
+  $('catalogExportBtn').addEventListener('click', () => exportCatalog());
+  $('commonsExportBtn').addEventListener('click', () => exportCatalog(true));
+}
+
 function clearPreview() {
+  resetCatalogTracks();
   currentPreview = null;
   currentPreviewUrl = '';
   previewCard.classList.add('hidden');
   previewImage.removeAttribute('src');
 }
 
-async function requestPreview() {
+async function requestPreview(refresh = false) {
   const url = urlInput.value.trim();
   clearUrlBtn.classList.toggle('hidden', !url);
-  if (!url || (!url.includes('spotify.com') && !url.startsWith('spotify:') && !url.includes('spotify.link'))) {
+  if (previewController) previewController.abort();
+  if (!url || (!previewOnly && !url.includes('spotify.com') && !url.startsWith('spotify:') && !url.includes('spotify.link'))) {
     clearPreview();
+    if (previewStatus) previewStatus.textContent = '';
     return null;
   }
 
-  if (currentPreview && currentPreviewUrl === url) return currentPreview;
-  if (previewController) previewController.abort();
-  previewController = new AbortController();
+  if (!refresh && currentPreview && currentPreviewUrl === url) return currentPreview;
+  const controller = new AbortController();
+  previewController = controller;
+  if (previewStatus) previewStatus.textContent = ui("Caricamento…", "Loading…");
 
   try {
     const res = await fetch('/api/preview', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({url}),
-      signal: previewController.signal
+      body: JSON.stringify(previewCatalog || previewOnly ? {url, refresh} : {url}),
+      signal: controller.signal
     });
     const data = await res.json();
+    if (controller.signal.aborted || urlInput.value.trim() !== url) return null;
     if (!res.ok) {
       clearPreview();
+      if (previewStatus) previewStatus.textContent = res.status === 400 ? ui("Link non valido", "Invalid link") : (previewCatalog ? ui("Catalogo non disponibile: ", "Catalog unavailable: ") + (data.error || '') : ui("Anteprima non disponibile nella demo", "Not available in demo"));
       return null;
     }
     setPreview(data, url);
+    if (previewStatus) previewStatus.textContent = previewCatalog ? (data.source === 'spotdl' ? 'spotDL' : 'MusicBrainz') + ui(" · Anteprima pronta", " · Preview ready") : ui("Anteprima demo pronta", "Demo preview ready");
     return data;
   } catch (err) {
-    if (err.name !== 'AbortError') clearPreview();
+    if (!controller.signal.aborted && urlInput.value.trim() === url && err.name !== 'AbortError') {
+      clearPreview();
+      if (previewStatus) previewStatus.textContent = ui("Errore anteprima", "Preview error");
+    }
     return null;
   }
 }
 
 function schedulePreview() {
-  currentPreview = null;
-  currentPreviewUrl = '';
+  clearUrlBtn.classList.toggle('hidden', !urlInput.value.trim());
+  if (previewController) previewController.abort();
+  clearPreview();
+  if (previewStatus) previewStatus.textContent = '';
   window.clearTimeout(previewTimer);
-  previewTimer = window.setTimeout(requestPreview, 420);
+  if (!previewCatalog) previewTimer = window.setTimeout(requestPreview, 420);
 }
 
 function selectedLayout() {
@@ -398,13 +709,13 @@ function renderLayoutPreview() {
   const layout = selectedLayout();
   activeLayout = layout;
   const type = currentPreview?.type || detectTypeFromUrl(urlInput.value);
-  const contentTitle = safeExampleText(currentPreview?.title, type === 'track' ? 'Nome canzone' : `Nome ${typeLabels[type] || 'contenuto'}`);
+  const contentTitle = safeExampleText(currentPreview?.title, type === 'track' ? ui("Nome canzone", "Track name") : ui(`Nome ${typeLabels[type] || 'contenuto'}`, `${typeLabels[type] || 'Content'} name`));
   const base = destinationBaseLabel();
-  const artist = type === 'artist' ? contentTitle : 'Nome artista';
-  const album = type === 'album' ? contentTitle : 'Nome album';
-  const trackTitle = type === 'track' ? contentTitle : 'Nome canzone';
-  const fileOne = type === 'track' ? `02 ${trackTitle}.mp3` : '01 Prima canzone.mp3';
-  const fileTwo = type === 'track' ? null : '02 Seconda canzone.mp3';
+  const artist = type === 'artist' ? contentTitle : ui("Nome artista", "Artist name");
+  const album = type === 'album' ? contentTitle : ui("Nome album", "Album name");
+  const trackTitle = type === 'track' ? contentTitle : ui("Nome canzone", "Track name");
+  const fileOne = type === 'track' ? `02 ${trackTitle}.mp3` : ui("01 Prima canzone.mp3", "01 First track.mp3");
+  const fileTwo = type === 'track' ? null : ui("02 Seconda canzone.mp3", "02 Second track.mp3");
 
   const filesAt = (indent) => {
     const lines = [`${indent}${fileTwo ? '├──' : '└──'} ${fileOne}`];
@@ -436,26 +747,26 @@ function renderLayoutPreview() {
   }
 
   layoutTree.textContent = lines.join('\n');
-  layoutPreviewBadge.textContent = layoutLabels[layout] || 'Struttura';
+  layoutPreviewBadge.textContent = layoutLabels[layout] || ui("Struttura", "Layout");
   document.querySelectorAll('.layout-card').forEach((card) => {
     card.classList.toggle('selected', Boolean(card.querySelector('input:checked')));
   });
 
   if (filenameRuleText) {
     if (type === 'playlist' && playlistNumbering.checked) {
-      filenameRuleText.innerHTML = 'Ordine playlist attivo: i file usano <code>01</code>, <code>02</code>, <code>03</code> secondo la posizione nella playlist. Non devi gestire manualmente il numero disco.';
+      filenameRuleText.innerHTML = ui("Ordine playlist attivo: i file usano <code>01</code>, <code>02</code>, <code>03</code> secondo la posizione nella playlist. Non devi gestire manualmente il numero disco.", "Playlist order enabled: files use <code>01</code>, <code>02</code>, <code>03</code> based on playlist position. Disc numbers are automatic.");
     } else {
-      filenameRuleText.innerHTML = 'Automatico: con un solo disco ottieni <code>01 Nome canzone.mp3</code>, <code>02 Nome canzone.mp3</code>, ecc. Solo se i metadata indicano più dischi l’app usa <code>1-01</code>, <code>2-01</code>, ecc.';
+      filenameRuleText.innerHTML = ui("Automatico: con un solo disco ottieni <code>01 Nome canzone.mp3</code>, <code>02 Nome canzone.mp3</code>, ecc. Solo se i metadata indicano più dischi l’app usa <code>1-01</code>, <code>2-01</code>, ecc.", "Automatic: for a single disc, use <code>01 Track name.mp3</code>, <code>02 Track name.mp3</code>, etc. Multiple discs use <code>1-01</code>, <code>2-01</code>, etc.");
     }
   }
 
   let warning = '';
   if (layout === 'flat') {
-    warning = 'Modalità più compatta: se due brani producono lo stesso nome, l’app aggiunge un suffisso per evitare sovrascritture. La cancellazione rimuove solo i file associati a questo download.';
+    warning = ui("Modalità più compatta: se due brani producono lo stesso nome, l’app aggiunge un suffisso per evitare sovrascritture. La cancellazione rimuove solo i file associati a questo download.", "Compact layout: filename collisions get a suffix to prevent overwrites. Deletion removes only files associated with this download.");
   } else if (['album', 'artist', 'artist_album'].includes(layout) && ['playlist', 'artist'].includes(type)) {
-    warning = 'Questo contenuto può creare più cartelle, perché i brani possono appartenere ad artisti o album diversi.';
+    warning = ui("Questo contenuto può creare più cartelle, perché i brani possono appartenere ad artisti o album diversi.", "This collection can create multiple folders for different artists or albums.");
   } else if (layout === 'content_artist_album') {
-    warning = 'Struttura più profonda ma molto ordinata: utile soprattutto per playlist e raccolte grandi.';
+    warning = ui("Struttura più profonda ma molto ordinata: utile soprattutto per playlist e raccolte grandi.", "Deeper organized layout, useful for large collections and playlists.");
   }
   layoutWarning.textContent = warning;
   layoutWarning.classList.toggle('hidden', !warning);
@@ -470,13 +781,13 @@ async function openDownloadChooser() {
   }
   const url = urlInput.value.trim();
   if (!url) {
-    showError('Incolla prima un link Spotify.');
+    showError(ui("Incolla prima un link Spotify.", "Paste a Spotify link first."));
     urlInput.focus();
     return;
   }
 
   if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
-  if (!currentPreview || currentPreviewUrl !== url) await requestPreview();
+  if (!downloadEnabled && (!currentPreview || currentPreviewUrl !== url)) await requestPreview();
   renderLayoutPreview();
   downloadModal.classList.remove('hidden');
   document.body.classList.add('modal-open');
@@ -495,30 +806,42 @@ async function beginDownload(config, errorSurface = 'page') {
   if (pollTimer) window.clearInterval(pollTimer);
   completionNotified = false;
   startBtn.disabled = true;
-  startBtn.textContent = 'Avvio…';
+  startBtn.textContent = ui("Avvio…", "Starting…");
   activeLayout = config.layout || 'content';
 
   try {
-    const res = await fetch('/api/start', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify(config)
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Impossibile avviare il download.');
+    let data;
+    if (downloadEnabled) {
+      data = await window.trackToFileDesktop.startDownload(config);
+      if (data.canceled) {
+        startBtn.disabled = false;
+        startBtn.textContent = ui("Scarica MP3", "Download MP3");
+        return false;
+      }
+      config = {...config, destination_root: data.destination_root};
+      destinationPath.value = config.destination_root;
+    } else {
+      const res = await fetch('/api/start', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(config)
+      });
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || ui("Impossibile avviare il download.", "Could not start download."));
+    }
 
     resetExportPanel();
     activeJob = data.job_id;
-    startBtn.textContent = 'In corso…';
+    startBtn.textContent = ui("In corso…", "In progress…");
     activeDownloadConfig = {...config};
     try { window.sessionStorage.setItem(activeJobStorageKey, JSON.stringify({job_id: activeJob, config})); } catch {}
     saveDownloadPreferences(config);
     mp3Count.textContent = '0';
     spotifyCount.textContent = '—';
     elapsed.textContent = '0:00';
-    statusTitle.textContent = 'Preparazione…';
-    statusSubtitle.textContent = 'Creo il manifest Spotify e verifico le sorgenti audio prima di scaricare.';
-    folderNameEl.textContent = config.destination_root || 'In preparazione…';
+    statusTitle.textContent = ui("Preparazione…", "Preparing…");
+    statusSubtitle.textContent = ui("Creo il manifest Spotify e verifico le sorgenti audio prima di scaricare.", "Creating Spotify manifest and verifying audio sources before downloading.");
+    folderNameEl.textContent = config.destination_root || ui("In preparazione…", "Preparing…");
     folderNameEl.title = config.destination_root || '';
     jobPanel.classList.remove('hidden');
     lastTrackFingerprint = '';
@@ -530,7 +853,7 @@ async function beginDownload(config, errorSurface = 'page') {
     spinner.classList.remove('hidden');
     progressBar.classList.remove('finished', 'canceled');
     progressBar.classList.add('indeterminate');
-    clearBtn.textContent = 'Elimina MP3 di questo download';
+    clearBtn.textContent = ui("Elimina MP3 di questo download", "Delete MP3s from this download");
     jobPanel.scrollIntoView({behavior: 'smooth', block: 'start'});
 
     await pollStatus();
@@ -540,7 +863,7 @@ async function beginDownload(config, errorSurface = 'page') {
     if (errorSurface === 'modal') showModalError(err.message);
     else showError(err.message);
     startBtn.disabled = false;
-    startBtn.textContent = 'Scarica';
+    startBtn.textContent = ui("Scarica", "Download");
     return false;
   }
 }
@@ -548,8 +871,8 @@ async function beginDownload(config, errorSurface = 'page') {
 async function confirmDownload() {
   hideModalError();
   const destination = destinationPath.value.trim() || defaultDestination;
-  if (!destination) {
-    showModalError('Indica una cartella di destinazione.');
+  if (!destination && !downloadEnabled) {
+    showModalError(ui("Indica una cartella di destinazione.", "Choose a destination folder."));
     destinationPath.focus();
     return;
   }
@@ -564,10 +887,10 @@ async function confirmDownload() {
   };
 
   confirmDownloadBtn.disabled = true;
-  confirmDownloadBtn.textContent = 'Avvio…';
+  confirmDownloadBtn.textContent = ui("Avvio…", "Starting…");
   const started = await beginDownload(config, 'modal');
   confirmDownloadBtn.disabled = false;
-  confirmDownloadBtn.textContent = 'Avvia download';
+  confirmDownloadBtn.textContent = ui("Avvia download", "Start download");
   if (started) closeDownloadChooser();
 }
 
@@ -580,7 +903,7 @@ async function pollStatus() {
     const res = await fetch(`/api/status/${polledJob}`);
     const data = await res.json();
     if (!res.ok) {
-      const error = new Error(data.error || 'Errore durante la lettura dello stato.');
+      const error = new Error(data.error || ui("Errore durante la lettura dello stato.", "Could not read job status."));
       error.status = res.status;
       throw error;
     }
@@ -592,12 +915,12 @@ async function pollStatus() {
     mp3Count.textContent = data.mp3_count;
     spotifyCount.textContent = data.expected_count ? `${data.present_count}/${data.expected_count}` : '—';
     elapsed.textContent = formatElapsed(data.elapsed);
-    const destination = data.destination_path || data.folder_name || 'In preparazione…';
+    const destination = data.destination_path || data.folder_name || ui("In preparazione…", "Preparing…");
     folderNameEl.textContent = destination;
     folderNameEl.title = destination;
     activeLayout = data.layout || activeLayout;
-    clearBtn.textContent = 'Elimina MP3 di questo download';
-    const nextLogs = data.logs.length ? data.logs.join('\n') : 'In attesa…';
+    clearBtn.textContent = ui("Elimina MP3 di questo download", "Delete MP3s from this download");
+    const nextLogs = data.logs.length ? data.logs.join('\n') : ui("In attesa…", "Waiting…");
     if (logsEl.textContent !== nextLogs) {
       const atBottom = logsEl.scrollHeight - logsEl.scrollTop - logsEl.clientHeight < 24;
       logsEl.textContent = nextLogs;
@@ -623,8 +946,8 @@ async function pollStatus() {
     retryMissingBtn.classList.toggle('hidden', !retryable);
     if (retryable) {
       retryMissingBtn.textContent = data.failed_count
-        ? `Riprova ${data.failed_count} mancanti`
-        : 'Riprova mancanti';
+        ? ui(`Riprova ${data.failed_count} mancanti`, `Retry ${data.failed_count} missing`)
+        : ui("Riprova mancanti", "Retry missing tracks");
     }
     progressBar.classList.toggle('finished', data.status === 'done');
     progressBar.classList.toggle('canceled', data.status === 'canceled');
@@ -633,17 +956,17 @@ async function pollStatus() {
       if (pollTimer) window.clearInterval(pollTimer);
       pollTimer = null;
       startBtn.disabled = false;
-      startBtn.textContent = 'Scarica';
+      startBtn.textContent = ui("Scarica", "Download");
       zipNote.classList.toggle('hidden', !data.zip_available);
       zipBtn.classList.toggle('disabled', !data.zip_available);
       zipBtn.href = data.zip_available ? `/download/${activeJob}` : '#';
       updateExportChoices(data);
-      document.title = data.status === 'done' ? 'Completato · Spotify → MP3' : 'Spotify → MP3';
+      document.title = data.status === 'done' ? ui("Completato · Spotify → MP3", "Completed · Spotify → MP3") : 'Spotify → MP3';
 
       if (!completionNotified) {
         completionNotified = true;
         const completionMessage = data.status === 'done'
-          ? 'Download completato.'
+          ? ui("Download completato.", "Download complete.")
           : data.status === 'partial'
             ? `${data.present_count || data.mp3_count}/${data.expected_count || '?'} voci Spotify presenti; ${data.failed_count || 'alcune'} mancanti.`
             : labelForStatus(data.status);
@@ -651,11 +974,11 @@ async function pollStatus() {
         loadLibrary();
       }
     } else {
-      document.title = `${data.mp3_count} MP3 · Download in corso`;
+      document.title = ui(`${data.mp3_count} MP3 · Download in corso`, `${data.mp3_count} MP3 · Downloading`);
     }
   } catch (err) {
     if (polledJob !== activeJob) return;
-    showError(`Non riesco ad aggiornare il pannello: ${err.message}`);
+    showError(ui(`Non riesco ad aggiornare il pannello: ${err.message}`, `Could not update the panel: ${err.message}`));
     if (err.status === 404) {
       try { window.sessionStorage.removeItem(activeJobStorageKey); } catch {}
       if (pollTimer) window.clearInterval(pollTimer);
@@ -663,8 +986,8 @@ async function pollStatus() {
       activeJob = null;
       jobPanel.classList.add('hidden');
       startBtn.disabled = false;
-      startBtn.textContent = 'Scarica';
-      showError('Il job non è più disponibile, probabilmente perché il server è stato riavviato. I file già scaricati restano nella libreria.');
+      startBtn.textContent = ui("Scarica", "Download");
+      showError(ui("Il job non è più disponibile, probabilmente perché il server è stato riavviato. I file già scaricati restano nella libreria.", "The job is no longer available, possibly because the server restarted. Downloaded files remain in the library."));
     }
   } finally {
     statusPollInFlight = false;
@@ -675,7 +998,7 @@ async function loadLibrary() {
   try {
     const res = await fetch('/api/library');
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Libreria non disponibile.');
+    if (!res.ok) throw new Error(data.error || ui("Libreria non disponibile.", "Library unavailable."));
 
     if (!data.items.length) {
       libraryGrid.innerHTML = '<div class="library-empty">Nessun download disponibile.</div>';
@@ -689,10 +1012,10 @@ async function loadLibrary() {
       card.innerHTML = `
         <div class="library-card-head">
           <strong title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</strong>
-          <span class="type-chip">${escapeHtml(typeLabels[item.type] || 'Musica')}</span>
+          <span class="type-chip">${escapeHtml(typeLabels[item.type] || ui("Musica", "Music"))}</span>
         </div>
         <div class="library-meta">
-          <span>${item.count} MP3</span><span>·</span><span>${escapeHtml(item.modified_label)}</span><span>·</span><span>${escapeHtml(layoutLabels[item.layout] || 'Cartella contenuto')}</span>
+          <span>${item.count} MP3</span><span>·</span><span>${escapeHtml(item.modified_label)}</span><span>·</span><span>${escapeHtml(layoutLabels[item.layout] || ui("Cartella contenuto", "Content folder"))}</span>
         </div>
         <div class="library-destination" title="${escapeHtml(item.destination)}">${escapeHtml(item.destination)}</div>
         <button class="secondary small">Apri cartella</button>
@@ -713,6 +1036,11 @@ async function loadSystemStatus() {
     const res = await fetch('/api/system');
     const data = await res.json();
     if (!res.ok) throw new Error();
+    if (previewCatalog) {
+      systemStatus.textContent = ui("Locale", "Local");
+      if (downloadEnabled) { restoreDownloadPreferences(); renderLayoutPreview(); }
+      return;
+    }
     defaultDestination = data.downloads || '';
     if (!destinationPath.value.trim()) destinationPath.value = defaultDestination;
     restoreDownloadPreferences();
@@ -749,23 +1077,31 @@ pasteBtn.addEventListener('click', async () => {
     urlInput.focus();
   } catch {
     const shortcut = navigator.platform.toLowerCase().includes('mac') ? '⌘V' : 'CTRL+V';
-    showError(`Il browser non ha consentito di leggere gli appunti. Incolla con ${shortcut}.`);
+    showError(ui(`Il browser non ha consentito di leggere gli appunti. Incolla con ${shortcut}.`, `Clipboard access denied. Paste with ${shortcut}.`));
   }
 });
 
 clearUrlBtn.addEventListener('click', () => {
   urlInput.value = '';
   clearUrlBtn.classList.add('hidden');
+  if (previewController) previewController.abort();
+  window.clearTimeout(previewTimer);
   clearPreview();
+  if (previewStatus) previewStatus.textContent = '';
   urlInput.focus();
 });
 
 urlInput.addEventListener('input', schedulePreview);
 urlInput.addEventListener('paste', () => window.setTimeout(schedulePreview, 20));
 urlInput.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') openDownloadChooser();
+  if (event.key === 'Enter') previewOnly ? refreshFixturePreview() : openDownloadChooser();
 });
-startBtn.addEventListener('click', openDownloadChooser);
+function refreshFixturePreview() {
+  window.clearTimeout(previewTimer);
+  return requestPreview(true);
+}
+startBtn.addEventListener('click', previewOnly ? refreshFixturePreview : openDownloadChooser);
+if (downloadEnabled) $('previewBtn').addEventListener('click', refreshFixturePreview);
 
 downloadModalClose.addEventListener('click', closeDownloadChooser);
 cancelModalBtn.addEventListener('click', closeDownloadChooser);
@@ -796,7 +1132,7 @@ resetDestinationBtn.addEventListener('click', () => {
     // Preference cleanup is optional.
   }
   hideModalError();
-  updateDestinationStatus('Destinazione predefinita dell’app');
+  updateDestinationStatus(ui("Destinazione predefinita dell’app", "Default application destination"));
   renderLayoutPreview();
   destinationPath.focus();
 });
@@ -805,23 +1141,28 @@ browseDestinationBtn.addEventListener('click', async () => {
   hideModalError();
   browseDestinationBtn.disabled = true;
   const oldLabel = browseDestinationBtn.textContent;
-  browseDestinationBtn.textContent = 'Apro selettore…';
+  browseDestinationBtn.textContent = ui("Apro selettore…", "Opening picker…");
   try {
-    const res = await fetch('/api/pick-folder', {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({initial: destinationPath.value.trim() || defaultDestination})
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Selettore cartella non disponibile.');
+    let data;
+    if (window.trackToFileDesktop) {
+      data = await window.trackToFileDesktop.pickDirectory();
+    } else {
+      const res = await fetch('/api/pick-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({initial: destinationPath.value.trim() || defaultDestination})
+      });
+      data = await res.json();
+      if (!res.ok) throw new Error(data.error || ui("Selettore cartella non disponibile.", "Folder picker unavailable."));
+    }
     if (!data.canceled && data.path) {
       destinationPath.value = data.path;
       updateDestinationStatus();
       renderLayoutPreview();
-      showToast('Destinazione aggiornata.');
+      showToast(ui("Destinazione aggiornata.", "Destination updated."));
     }
   } catch (err) {
-    showModalError(`${err.message} In alternativa incolla il percorso qui sopra oppure premi “Usa Downloads”.`);
+    showModalError(ui(`${err.message} In alternativa incolla il percorso qui sopra oppure premi “Usa Downloads”.`, `${err.message} Alternatively, paste the path above or choose “Use Downloads”.`));
   } finally {
     browseDestinationBtn.disabled = false;
     browseDestinationBtn.textContent = oldLabel;
@@ -831,6 +1172,7 @@ browseDestinationBtn.addEventListener('click', async () => {
 confirmDownloadBtn.addEventListener('click', confirmDownload);
 
 async function postJson(url, payload = null) {
+  if (downloadEnabled && /^\/api\/(cancel|open-folder)\/[a-f0-9]{12}$/.test(url)) return window.trackToFileDesktop.downloadAction(url);
   const options = {method: 'POST'};
   if (payload !== null) {
     options.headers = {'Content-Type': 'application/json'};
@@ -840,19 +1182,19 @@ async function postJson(url, payload = null) {
   try {
     response = await fetch(url, options);
   } catch {
-    throw new Error('Server locale non raggiungibile. Controlla che la finestra di avvio sia ancora aperta.');
+    throw new Error(ui("Server locale non raggiungibile. Controlla che la finestra di avvio sia ancora aperta.", "Local server unreachable. Check that the launch window is still open."));
   }
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Operazione non riuscita (${response.status}).`);
+  if (!response.ok) throw new Error(data.error || ui(`Operazione non riuscita (${response.status}).`, `Operation failed (${response.status}).`));
   return data;
 }
 
 cancelBtn.addEventListener('click', async () => {
-  if (!activeJob || !window.confirm('Vuoi interrompere il download? I file già completati resteranno nella destinazione.')) return;
+  if (!activeJob || !window.confirm(ui("Vuoi interrompere il download? I file già completati resteranno nella destinazione.", "Stop the download? Completed files remain in the destination."))) return;
   cancelBtn.disabled = true;
   try {
     await postJson(`/api/cancel/${activeJob}`);
-    showToast('Annullamento richiesto.');
+    showToast(ui("Annullamento richiesto.", "Cancellation requested."));
   } catch (err) {
     showError(err.message);
   } finally {
@@ -872,7 +1214,7 @@ openDownloadsTop.addEventListener('click', async () => {
 });
 
 zipBtn.addEventListener('click', () => {
-  if (!zipBtn.classList.contains('disabled')) showToast('Creo lo ZIP temporaneo…');
+  if (!zipBtn.classList.contains('disabled')) showToast(ui("Creo lo ZIP temporaneo…", "Creating temporary ZIP…"));
 });
 
 function resetExportPanel() {
@@ -899,21 +1241,21 @@ function updateExportChoices(data) {
   exportToggle.disabled = !paths.size;
   if (!paths.size) return;
   const selected = exportTrack.value;
-  exportTrack.replaceChildren(new Option(`Tutte le tracce disponibili (${paths.size})`, ''));
+  exportTrack.replaceChildren(new Option(ui(`Tutte le tracce disponibili (${paths.size})`, `All available tracks (${paths.size})`), ''));
   for (const [path, title] of paths) exportTrack.add(new Option(`${title} — ${path.split('/').at(-1)}`, path));
   if (paths.has(selected)) exportTrack.value = selected;
 }
 
 const exportHints = {
-  wav: 'WAV non compresso, utile per editing audio. I file possono occupare molto spazio.',
-  flac: 'FLAC comprime senza ulteriori perdite rispetto all’audio MP3 decodificato.',
-  m4a: 'AAC in contenitore M4A, pratico per dispositivi Apple.',
-  opus: 'Opus: audio compresso efficiente, adatto a lettori moderni.',
-  ogg: 'Ogg Vorbis: formato compresso aperto.',
-  aiff: 'AIFF non compresso, utile per strumenti di produzione audio.'
+  wav: ui("WAV non compresso, utile per editing audio. I file possono occupare molto spazio.", "Uncompressed WAV for audio editing. Files may be large."),
+  flac: ui("FLAC comprime senza ulteriori perdite rispetto all’audio MP3 decodificato.", "FLAC compresses decoded MP3 audio without additional loss."),
+  m4a: ui("AAC in contenitore M4A, pratico per dispositivi Apple.", "AAC in an M4A container, suitable for Apple devices."),
+  opus: ui("Opus: audio compresso efficiente, adatto a lettori moderni.", "Opus: efficient compressed audio for modern players."),
+  ogg: ui("Ogg Vorbis: formato compresso aperto.", "Ogg Vorbis: open compressed format."),
+  aiff: ui("AIFF non compresso, utile per strumenti di produzione audio.", "Uncompressed AIFF for audio production tools.")
 };
 exportFormat.addEventListener('change', () => {
-  exportHint.textContent = `${exportHints[exportFormat.value]} La conversione non recupera la qualità persa nell’MP3.`;
+  exportHint.textContent = `${exportHints[exportFormat.value]} ${ui("La conversione non recupera la qualità persa nell’MP3.", "Conversion does not restore lost MP3 quality.")}`;
 });
 
 async function pollExport(jobId) {
@@ -922,7 +1264,7 @@ async function pollExport(jobId) {
   try {
     const res = await fetch(`/api/export/${jobId}`);
     const state = await res.json();
-    if (!res.ok) throw new Error(state.error || 'Stato esportazione non disponibile.');
+    if (!res.ok) throw new Error(state.error || ui("Stato esportazione non disponibile.", "Export status unavailable."));
     if (jobId !== activeJob || jobId !== exportPanelJob) return;
     const running = state.status === 'running';
     const idle = !state.status || state.status === 'idle';
@@ -936,12 +1278,12 @@ async function pollExport(jobId) {
     if (idle) { exportStatus.textContent = ''; return; }
     exportProgress.max = Math.max(1, state.total || 1);
     exportProgress.value = (state.completed || 0) + (state.errors || []).length;
-    const label = {running:'Esportazione in corso',done:'Esportazione completata',partial:'Esportazione parziale',error:'Esportazione non riuscita'}[state.status] || state.status;
+    const label = {running:ui("Esportazione in corso", "Exporting"),done:ui("Esportazione completata", "Export complete"),partial:ui("Esportazione parziale", "Partial export"),error:ui("Esportazione non riuscita", "Export failed")}[state.status] || state.status;
     exportStatus.textContent = `${label}: ${state.completed}/${state.total} file ${String(state.format || '').toUpperCase()}${state.current ? ` · ${state.current}` : ''}${!running && state.folder ? ` · ${state.folder}` : ''}`;
     if (running) exportTimer = window.setTimeout(() => pollExport(jobId), 1000);
   } catch (err) {
     if (jobId !== activeJob || jobId !== exportPanelJob) return;
-    exportStatus.textContent = `Non riesco a leggere lo stato: ${err.message}. Riprovo…`;
+    exportStatus.textContent = ui(`Non riesco a leggere lo stato: ${err.message}. Riprovo…`, `Could not read status: ${err.message}. Retrying…`);
     exportTimer = window.setTimeout(() => pollExport(jobId), 2000);
   }
 }
@@ -964,7 +1306,7 @@ exportStart.addEventListener('click', async () => {
   const jobId = activeJob;
   exportRequest = true;
   exportStart.disabled = true;
-  exportStatus.textContent = 'Avvio esportazione…';
+  exportStatus.textContent = ui("Avvio esportazione…", "Starting export…");
   try {
     await postJson(`/api/export/${jobId}`, {format: exportFormat.value, file: exportTrack.value || null});
     exportRequest = false;
@@ -982,10 +1324,10 @@ exportOpen.addEventListener('click', async () => {
 
 retryMissingBtn.addEventListener('click', async () => {
   if (!activeDownloadConfig) {
-    showError('Le opzioni del download originale non sono più disponibili. Avvialo di nuovo dal link Spotify.');
+    showError(ui("Le opzioni del download originale non sono più disponibili. Avvialo di nuovo dal link Spotify.", "Original download options are no longer available. Start again from the Spotify link."));
     return;
   }
-  showToast('Riprovo le tracce mancanti; gli MP3 già presenti verranno saltati.');
+  showToast(ui("Riprovo le tracce mancanti; gli MP3 già presenti verranno saltati.", "Retrying missing tracks; existing MP3s will be skipped."));
   await beginDownload({...activeDownloadConfig});
 });
 
@@ -1006,7 +1348,7 @@ newDownloadBtn.addEventListener('click', () => {
 
 clearBtn.addEventListener('click', async () => {
   if (!activeJob) return;
-  const message = 'Vuoi eliminare gli MP3 associati a questo download? La cartella e tutti gli altri file resteranno intatti.';
+  const message = ui("Vuoi eliminare gli MP3 associati a questo download? La cartella e tutti gli altri file resteranno intatti.", "Delete MP3s associated with this download? The folder and all other files remain intact.");
   if (!window.confirm(message)) return;
   clearBtn.disabled = true;
   try {
@@ -1049,7 +1391,9 @@ async function restoreActiveJob() {
 }
 
 loadSystemStatus();
-loadLibrary();
-renderLayoutPreview();
-restoreActiveJob();
+if (!previewCatalog) loadLibrary();
+if (!previewCatalog || downloadEnabled) {
+  renderLayoutPreview();
+  restoreActiveJob();
+}
 urlInput.focus();

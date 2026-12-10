@@ -1,5 +1,6 @@
+{% macro ui(it, en) %}{{ en if ui_language == "en" else it }}{% endmacro %}
 <!doctype html>
-<html lang="it">
+<html lang="{{ ui_language|default('it') }}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -18,108 +19,108 @@
         <span>{% if preview_catalog %}Track to File{% else %}Spotify → MP3{% endif %}</span>
       </a>
       <div class="top-actions">
-        <button id="openDownloadsTop" class="icon-button{% if preview_catalog %} hidden{% endif %}" title="Apri downloads">⌂</button>
-        <span id="systemStatus" class="system-pill"><i></i> Locale</span>
+        <button id="openDownloadsTop" class="icon-button{% if preview_catalog %} hidden{% endif %}" title="{{ ui("Apri downloads", "Open downloads") }}">⌂</button>
+        <span id="systemStatus" class="system-pill"><i></i> {{ ui("Locale", "Local") }}</span>
       </div>
     </header>
 
     <section class="hero">
-      <div class="badge">{% if preview_catalog %}DESKTOP · LOCAL{% else %}WEB APP LOCALE{% endif %}</div>
-      <h1>{% if preview_catalog %}Esporta la tua musica / Export your music{% elif preview_fixture %}Anteprima musicale / Music preview{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
-      <p class="lead">{% if preview_fixture %}Prova il catalogo sintetico / Try the synthetic catalog.{% elif spotdl_official %}Catalogo spotDL · API ufficiale Spotify / spotDL catalog · official Spotify API.{% elif preview_catalog %}Cerca nel catalogo aperto MusicBrainz. / Look up the open MusicBrainz catalog.{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
+      <div class="badge">{% if preview_catalog %}DESKTOP · LOCAL{% else %}{{ ui("WEB APP LOCALE", "LOCAL WEB APP") }}{% endif %}</div>
+      <h1>{% if preview_catalog %}{{ ui("Esporta la tua musica", "Export your music") }}{% elif preview_fixture %}{{ ui("Anteprima musicale", "Music preview") }}{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
+      <p class="lead">{% if preview_fixture %}{{ ui("Prova il catalogo sintetico", "Try the synthetic catalog.") }}{% elif spotdl_official %}{{ ui("Catalogo spotDL · API ufficiale Spotify", "spotDL catalog · official Spotify API.") }}{% elif preview_catalog %}{{ ui("Cerca nel catalogo aperto MusicBrainz.", "Look up the open MusicBrainz catalog.") }}{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
     </section>
 
     <section class="card composer">
       <div class="composer-label">
-        <label for="spotifyUrl">Link Spotify</label>
-        <span>{% if spotdl_official %}Brano · Album · Playlist · Artista / Track · Album · Playlist · Artist{% elif preview_catalog %}Brano · Album · Artista / Track · Album · Artist{% else %}Brano · Album · Playlist · Artista{% endif %}</span>
+        <label for="spotifyUrl">{{ ui("Link Spotify", "Spotify link") }}</label>
+        <span>{% if spotdl_official %}{{ ui("Brano · Album · Playlist · Artista", "Track · Album · Playlist · Artist") }}{% elif preview_catalog %}{{ ui("Brano · Album · Artista", "Track · Album · Artist") }}{% else %}{{ ui("Brano · Album · Playlist · Artista", "Track · Album · Playlist · Artist") }}{% endif %}</span>
       </div>
 
       <div class="input-shell">
         <span class="spotify-dot">●</span>
-        <input id="spotifyUrl" type="text" placeholder="Incolla qui il link Spotify…" autocomplete="off" spellcheck="false">
-        <button id="pasteBtn" class="input-action" type="button">Incolla</button>
-        <button id="clearUrlBtn" class="input-action compact hidden" type="button" aria-label="Cancella link">×</button>
-        <button id="startBtn" class="primary" type="button">{% if preview_fixture or (preview_catalog and not spotdl_official) %}Anteprima{% else %}Scarica MP3{% endif %}</button>{% if spotdl_official %}<button id="previewBtn" class="input-action" type="button">Anteprima / Preview</button>{% endif %}
+        <input id="spotifyUrl" type="text" placeholder="{{ ui("Incolla qui il link Spotify…", "Paste the Spotify link here…") }}" autocomplete="off" spellcheck="false">
+        <button id="pasteBtn" class="input-action" type="button">{{ ui("Incolla", "Paste") }}</button>
+        <button id="clearUrlBtn" class="input-action compact hidden" type="button" aria-label="{{ ui("Cancella link", "Clear link") }}">×</button>
+        <button id="startBtn" class="primary" type="button">{% if preview_fixture or (preview_catalog and not spotdl_official) %}{{ ui("Anteprima", "Preview") }}{% else %}{{ ui("Scarica MP3", "Download MP3") }}{% endif %}</button>{% if spotdl_official %}<button id="previewBtn" class="input-action" type="button">{{ ui("Anteprima", "Preview") }}</button>{% endif %}
       </div>
 
       {% if preview_fixture %}
-      <p>Demo offline: titoli sintetici, nessun accesso a Spotify o acquisizione audio. / Offline demo: synthetic titles, no Spotify access or audio acquisition.</p>
-      <p>Link di prova / Sample links: <code>spotify:track:TTFTrack001</code>, <code>spotify:album:TTFAlbum001</code>, <code>spotify:playlist:TTFPlaylist001</code>, <code>spotify:artist:TTFArtist001</code>, <code>https://spotify.link/ttf-demo</code>.</p>
+      <p>{{ ui("Demo offline: titoli sintetici, nessun accesso a Spotify o acquisizione audio.", "Offline demo: synthetic titles, no Spotify access or audio acquisition.") }}</p>
+      <p>{{ ui("Link di prova", "Sample links:") }} <code>spotify:track:TTFTrack001</code>, <code>spotify:album:TTFAlbum001</code>, <code>spotify:playlist:TTFPlaylist001</code>, <code>spotify:artist:TTFArtist001</code>, <code>https://spotify.link/ttf-demo</code>.</p>
       {% elif spotdl_official %}
-      <p>Download MP3 con spotDL e API ufficiale Spotify (anteprima: solo brani singoli). Solo contenuti e sorgenti autorizzati. / spotDL MP3 download with the official Spotify API (preview: single tracks only). Authorized content and sources only.</p>
+      <p>{{ ui("Download MP3 con spotDL e API ufficiale Spotify (anteprima: solo brani singoli). Solo contenuti e sorgenti autorizzati.", "spotDL MP3 download with the official Spotify API (preview: single tracks only). Authorized content and sources only.") }}</p>
       {% elif preview_catalog %}
-      <p>Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce. / Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.</p>
+      <p>{{ ui("Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce.", "Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.") }}</p>
       {% endif %}
       {% if spotdl_configuration_available %}
       <details>
-        <summary>Catalogo spotDL / spotDL catalog</summary>
-        <p>Per scaricare MP3 con il motore originale spotDL, configura un’app Spotify autorizzata. Le credenziali rimangono in memoria fino alla chiusura. / Configure an authorized Spotify app to download MP3s with the original spotDL engine. Credentials remain in memory until closing.</p>
+        <summary>{{ ui("Impostazioni sviluppatore (facoltative)", "Developer settings (optional)") }}</summary>
+        <p>{{ ui("Il download diretto tramite spotDL è ancora sperimentale e richiede una configurazione autorizzata. La conversione locale non la richiede. Le credenziali restano in memoria fino alla chiusura.", "Direct spotDL downloads are experimental and require authorized setup. Local conversion does not require it. Credentials stay in memory until closing.") }}</p>
         <form id="spotifyConfig" autocomplete="off">
           <label for="spotifyClientId">Client ID</label>
           <input id="spotifyClientId" type="text" required maxlength="128" autocomplete="off" spellcheck="false">
           <label for="spotifyClientSecret">Client secret</label>
           <input id="spotifyClientSecret" type="password" required maxlength="128" autocomplete="off">
-          <label for="spotifyAccessToken">Token utente opzionale / Optional user token</label>
+          <label for="spotifyAccessToken">{{ ui("Token utente opzionale", "Optional user token") }}</label>
           <input id="spotifyAccessToken" type="password" maxlength="4096" autocomplete="off">
-          <button type="submit" class="input-action">Attiva per questa sessione / Enable for this session</button>
+          <button type="submit" class="input-action">{{ ui("Attiva per questa sessione", "Enable for this session") }}</button>
           <p id="spotifyConfigStatus" role="status" aria-live="polite"></p>
         </form>
       </details>
       {% endif %}
-      {% if spotdl_official %}<small>Riavvia l'app per cambiare credenziali. / Restart the app to change credentials.</small>{% endif %}
+      {% if spotdl_official %}<small>{{ ui("Riavvia l'app per cambiare credenziali.", "Restart the app to change credentials.") }}</small>{% endif %}
       {% if preview_fixture or preview_catalog %}<p id="previewStatus" role="status" aria-live="polite"></p>{% endif %}
       <div id="previewCard" class="preview hidden">
-        <img id="previewImage" alt="Copertina Spotify">
+        <img id="previewImage" alt="{{ ui("Copertina Spotify", "Spotify artwork") }}">
         <div class="preview-copy">
           <span id="previewType" class="type-chip">Spotify</span>
-          <strong id="previewTitle">Contenuto Spotify</strong>
-          <small id="previewDetails">{% if not preview_fixture and not preview_catalog %}Sceglierai destinazione e struttura prima del download.{% endif %}</small>
+          <strong id="previewTitle">{{ ui("Contenuto Spotify", "Spotify content") }}</strong>
+          <small id="previewDetails">{% if not preview_fixture and not preview_catalog %}{{ ui("Sceglierai destinazione e struttura prima del download.", "Choose the destination and folder layout before downloading.") }}{% endif %}</small>
         </div>
         <span class="preview-ok">✓</span>
       </div>
 
       {% if preview_catalog %}
-      <section id="catalogTracks" class="hidden" aria-label="Tracce / Tracks">
-        <button id="catalogTracksBtn" class="input-action" type="button">Elenca tracce / List tracks</button>
+      <section id="catalogTracks" class="hidden" aria-label="{{ ui("Tracce", "Tracks") }}">
+        <button id="catalogTracksBtn" class="input-action" type="button">{{ ui("Elenca tracce", "List tracks") }}</button>
         <p id="catalogTracksStatus" role="status" aria-live="polite"></p>
         <ol id="catalogTrackList"></ol>
         <div id="catalogExport" class="hidden">
-          <label for="catalogExportFormat">Formato / Format</label>
+          <label for="catalogExportFormat">{{ ui("Formato", "Format") }}</label>
           <select id="catalogExportFormat">
             {% for format in ['flac', 'mp3', 'wav', 'm4a', 'opus', 'ogg', 'aiff'] %}<option value="{{ format }}">{{ format|upper }}</option>{% endfor %}
           </select>
           <div id="catalogMp3Quality" hidden>
-            <label for="catalogBitrate">Qualità MP3 / MP3 quality</label>
+            <label for="catalogBitrate">{{ ui("Qualità MP3", "MP3 quality") }}</label>
             <select id="catalogBitrate">
-              <option value="auto">Auto · senza ricodifica / no re-encoding</option>
+              <option value="auto">{{ ui("Auto · senza ricodifica", "no re-encoding") }}</option>
               {% for rate in [128, 192, 256, 320] %}<option value="{{ rate }}k">{{ rate }} kbps</option>{% endfor %}
             </select>
-            <small>La ricodifica non migliora la sorgente. / Re-encoding does not improve source quality.</small>
+            <small>{{ ui("La ricodifica non migliora la sorgente.", "Re-encoding does not improve source quality.") }}</small>
           </div>
-          <label for="catalogLayout">Struttura cartelle / Folder layout</label>
+          <label for="catalogLayout">{{ ui("Struttura cartelle", "Folder layout") }}</label>
           <select id="catalogLayout">
-            <option value="content">Cartella del contenuto / Content folder</option>
-            <option value="flat">File direttamente / Files directly</option>
+            <option value="content">{{ ui("Cartella del contenuto", "Content folder") }}</option>
+            <option value="flat">{{ ui("File direttamente", "Files directly") }}</option>
             <option value="album">Album</option>
-            <option value="artist">Artista / Artist</option>
-            <option value="artist_album">Artista / Album · Artist / Album</option>
-            <option value="content_artist_album">Contenuto / Artista / Album · Content / Artist / Album</option>
+            <option value="artist">{{ ui("Artista", "Artist") }}</option>
+            <option value="artist_album">{{ ui("Artista / Album", "Artist / Album") }}</option>
+            <option value="content_artist_album">{{ ui("Contenuto / Artista / Album", "Content / Artist / Album") }}</option>
           </select>
-          <label><input id="catalogReuse" type="checkbox" checked> Riutilizza esportazioni verificate / Reuse verified exports</label>
-          <label><input id="catalogRefreshTags" type="checkbox" disabled> Aggiorna tag degli MP3 verificati (solo MP3 con riutilizzo) / Update verified MP3 tags (MP3 with reuse only)</label>
-          <small>Ripeti l'esportazione con le stesse sorgenti per recuperare le uscite mancanti. Solo l’aggiornamento esplicito modifica i tag delle copie verificate. / Repeat with the same sources to recover missing outputs. Only explicit tag refresh modifies verified copies.</small>
-          <button id="catalogExportBtn" class="input-action" type="button">Associa MP3 autorizzati ed esporta / Match authorized MP3s and export</button>
-          <p>{% if spotdl_official %}Un MP3 per brano distinto, con URL Spotify o ISRC e durata coerente. / One MP3 per distinct track, with matching Spotify URL or ISRC and duration.{% else %}Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente. / One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.{% endif %}</p>
+          <label><input id="catalogReuse" type="checkbox" checked> {{ ui("Riutilizza esportazioni verificate", "Reuse verified exports") }}</label>
+          <label><input id="catalogRefreshTags" type="checkbox" disabled> {{ ui("Aggiorna tag degli MP3 verificati (solo MP3 con riutilizzo)", "Update verified MP3 tags (MP3 with reuse only)") }}</label>
+          <small>{{ ui("Ripeti l'esportazione con le stesse sorgenti per recuperare le uscite mancanti. Solo l’aggiornamento esplicito modifica i tag delle copie verificate.", "Repeat with the same sources to recover missing outputs. Only explicit tag refresh modifies verified copies.") }}</small>
+          <button id="catalogExportBtn" class="input-action" type="button">{{ ui("Associa MP3 autorizzati ed esporta", "Match authorized MP3s and export") }}</button>
+          <p>{% if spotdl_official %}{{ ui("Un MP3 per brano distinto, con URL Spotify o ISRC e durata coerente.", "One MP3 per distinct track, with matching Spotify URL or ISRC and duration.") }}{% else %}{{ ui("Un MP3 per registrazione distinta, con ID MusicBrainz o ISRC e durata coerente.", "One MP3 per distinct recording, with a matching MusicBrainz ID or ISRC and duration.") }}{% endif %}</p>
           <details>
-            <summary>Sorgenti online autorizzate / Authorized online sources</summary>
-            <button id="commonsDiscoverBtn" class="input-action" type="button">Cerca sorgenti per ID / Find sources by ID</button>
+            <summary>{{ ui("Sorgenti online autorizzate", "Authorized online sources") }}</summary>
+            <button id="commonsDiscoverBtn" class="input-action" type="button">{{ ui("Cerca sorgenti per ID", "Find sources by ID") }}</button>
             <p id="commonsDiscoverStatus" role="status" aria-live="polite"></p>
             <ul id="commonsCandidates"></ul>
-            <label for="commonsSources">Link alle pagine File: MP3 CC0 di Wikimedia Commons, uno per riga / CC0 MP3 file page links, one per line</label>
+            <label for="commonsSources">{{ ui("Link alle pagine File: MP3 CC0 di Wikimedia Commons, uno per riga", "CC0 MP3 file page links, one per line") }}</label>
             <textarea id="commonsSources" rows="3" maxlength="40980" spellcheck="false" style="width:100%" placeholder="https://commons.wikimedia.org/wiki/File:…mp3"></textarea>
-            <p>Verifica i diritti sulle pagine dei file. La ricerca propone candidati CC0, non corrispondenze verificate. Servono ID e durata coerenti; per spotDL è obbligatorio l'ISRC. / Check rights on the file pages. Search suggests CC0 candidates, not verified matches. Matching IDs and duration required; spotDL requires ISRC.</p>
-            <button id="commonsExportBtn" class="input-action" type="button">Acquisisci da Commons ed esporta / Acquire from Commons and export</button>
+            <p>{{ ui("Verifica i diritti sulle pagine dei file. La ricerca propone candidati CC0, non corrispondenze verificate. Servono ID e durata coerenti; per spotDL è obbligatorio l'ISRC.", "Check rights on the file pages. Search suggests CC0 candidates, not verified matches. Matching IDs and duration required; spotDL requires ISRC.") }}</p>
+            <button id="commonsExportBtn" class="input-action" type="button">{{ ui("Acquisisci da Commons ed esporta", "Acquire from Commons and export") }}</button>
           </details>
           <p id="catalogExportStatus" role="status" aria-live="polite"></p>
         </div>
@@ -127,26 +128,26 @@
       {% endif %}
 
       <details class="advanced{% if preview_catalog and not spotdl_official %} hidden{% endif %}">
-        <summary>Opzioni avanzate</summary>
+        <summary>{{ ui("Opzioni avanzate", "Advanced options") }}</summary>
         <div class="advanced-grid">
           <label class="field">
-            <span>Qualità MP3</span>
+            <span>{{ ui("Qualità MP3", "MP3 quality") }}</span>
             <select id="bitrate">
-              <option value="auto" selected>Auto · consigliata</option>
+              <option value="auto" selected>{{ ui("Auto · consigliata", "Auto · recommended") }}</option>
               <option value="128k">128 kbps</option>
               <option value="192k">192 kbps</option>
               <option value="256k">256 kbps</option>
               <option value="320k">320 kbps</option>
             </select>
-            <small>Valori più alti non migliorano una sorgente già compressa.</small>
+            <small>{{ ui("Valori più alti non migliorano una sorgente già compressa.", "Higher bitrates do not improve an already compressed source.") }}</small>
           </label>
 
           <label class="toggle-row">
             <input id="playlistNumbering" type="checkbox">
             <span class="toggle"></span>
             <span>
-              <strong>Ordine playlist per nome e tag</strong>
-              <small>Se attivo, usa 01, 02, 03… secondo la playlist e aggiorna numero traccia/album nei tag, mantenendo la copertina del brano.</small>
+              <strong>{{ ui("Ordine playlist per nome e tag", "Playlist order in filenames and tags") }}</strong>
+              <small>{{ ui("Se attivo, usa 01, 02, 03… secondo la playlist e aggiorna numero traccia/album nei tag, mantenendo la copertina del brano.", "Use 01, 02, 03… in playlist order and update track/album numbers in tags, preserving artwork.") }}</small>
             </span>
           </label>
 
@@ -154,8 +155,8 @@
             <input id="refreshMetadata" type="checkbox">
             <span class="toggle"></span>
             <span>
-              <strong>Aggiorna metadata esistenti</strong>
-              <small>Aggiorna tag e, se disponibile, la copertina dei file con identità Spotify verificata. Non riscarica l’audio.</small>
+              <strong>{{ ui("Aggiorna metadata esistenti", "Update existing metadata") }}</strong>
+              <small>{{ ui("Aggiorna tag e, se disponibile, la copertina dei file con identità Spotify verificata. Non riscarica l’audio.", "Update tags and available artwork of files with verified Spotify identity. Do not download audio again.") }}</small>
             </span>
           </label>
         </div>
@@ -166,35 +167,35 @@
 
     {% if preview_catalog %}
     <section class="card composer" aria-labelledby="localConvertHeading">
-      <h2 id="localConvertHeading">Converti file locali / Convert local files</h2>
-      <p>MP3 autorizzati, senza necessità di un link musicale o di connessione. / Authorized MP3s, no music link or internet required.</p>
-      <label for="localConvertFormat">Formato / Format</label>
+      <h2 id="localConvertHeading">{{ ui("Converti file locali", "Convert local files") }}</h2>
+      <p>{{ ui("MP3 autorizzati, senza necessità di un link musicale o di connessione.", "Authorized MP3s, no music link or internet required.") }}</p>
+      <label for="localConvertFormat">{{ ui("Formato", "Format") }}</label>
       <select id="localConvertFormat">
         {% for format in ['flac', 'mp3', 'wav', 'm4a', 'opus', 'ogg', 'aiff'] %}<option value="{{ format }}">{{ format|upper }}</option>{% endfor %}
       </select>
       <div id="localConvertQuality" hidden>
-        <label for="localConvertBitrate">Qualità MP3 / MP3 quality</label>
+        <label for="localConvertBitrate">{{ ui("Qualità MP3", "MP3 quality") }}</label>
         <select id="localConvertBitrate">
-          <option value="auto">Auto · originale / original</option>
+          <option value="auto">{{ ui("Auto · originale", "original") }}</option>
           {% for rate in [128, 192, 256, 320] %}<option value="{{ rate }}k">{{ rate }} kbps</option>{% endfor %}
         </select>
       </div>
-      <button id="localConvertBtn" class="primary" type="button">Scegli file / Choose files</button>
+      <button id="localConvertBtn" class="primary" type="button">{{ ui("Scegli file", "Choose files") }}</button>
       <p id="localConvertStatus" role="status" aria-live="polite"></p>
-      <small>La conversione non recupera la qualità persa. / Conversion does not restore lost quality.</small>
+      <small>{{ ui("La conversione non recupera la qualità persa.", "Conversion does not restore lost quality.") }}</small>
     </section>
     {% endif %}
 
     {% if preview_catalog %}
     <section id="exportJobPanel" class="card composer hidden" aria-labelledby="exportJobHeading">
-      <h2 id="exportJobHeading">Esportazione / Export</h2>
+      <h2 id="exportJobHeading">{{ ui("Esportazione", "Export") }}</h2>
       <p id="exportJobStatus" role="status" aria-live="polite"></p>
-      <progress id="exportJobProgress" max="1" value="0" aria-label="Avanzamento esportazione / Export progress" style="width:100%"></progress>
+      <progress id="exportJobProgress" max="1" value="0" aria-label="{{ ui("Avanzamento esportazione", "Export progress") }}" style="width:100%"></progress>
       <p id="exportJobCurrent"></p>
-      <button id="cancelExportJob" class="input-action" type="button" disabled>Annulla / Cancel</button>
+      <button id="cancelExportJob" class="input-action" type="button" disabled>{{ ui("Annulla", "Cancel") }}</button>
       <p id="exportJobCancelStatus" role="status" aria-live="polite"></p>
       <details class="logs-wrap">
-        <summary>Log e errori / Log and errors</summary>
+        <summary>{{ ui("Log e errori", "Log and errors") }}</summary>
         <pre id="exportJobLog" tabindex="0"></pre>
       </details>
     </section>
@@ -202,9 +203,9 @@
 
     {% if preview_catalog %}
     <section class="card composer" aria-labelledby="exportLibraryHeading">
-      <h2 id="exportLibraryHeading">Esportazioni catalogo / Catalog exports</h2>
-      <button id="refreshExportLibrary" class="input-action" type="button">Aggiorna / Refresh</button>
-      <button id="retryCatalogJob" class="input-action" type="button" disabled>Riprova ultimo job / Retry last job</button>
+      <h2 id="exportLibraryHeading">{{ ui("Esportazioni catalogo", "Catalog exports") }}</h2>
+      <button id="refreshExportLibrary" class="input-action" type="button">{{ ui("Aggiorna", "Refresh") }}</button>
+      <button id="retryCatalogJob" class="input-action" type="button" disabled>{{ ui("Riprova ultimo job", "Retry last job") }}</button>
       <p id="exportLibraryStatus" role="status" aria-live="polite"></p>
       <ul id="exportLibraryList"></ul>
     </section>
@@ -214,8 +215,8 @@
       <div class="status-head">
         <div>
           <div class="eyebrow">DOWNLOAD</div>
-          <h2 id="statusTitle">Preparazione…</h2>
-          <p id="statusSubtitle">Sto identificando il contenuto.</p>
+          <h2 id="statusTitle">{{ ui("Preparazione…", "Preparing…") }}</h2>
+          <p id="statusSubtitle">{{ ui("Sto identificando il contenuto.", "Identifying content.") }}</p>
         </div>
         <div id="spinner" class="spinner"></div>
       </div>
@@ -223,46 +224,46 @@
       <div class="stats">
         <div class="stat">
           <span id="mp3Count">0</span>
-          <small>MP3 pronti</small>
+          <small>{{ ui("MP3 pronti", "MP3s ready") }}</small>
         </div>
         <div class="stat">
           <span id="spotifyCount">—</span>
-          <small>Copertura Spotify</small>
+          <small>{{ ui("Copertura Spotify", "Spotify coverage") }}</small>
         </div>
         <div class="stat">
           <span id="elapsed">0:00</span>
-          <small>Tempo trascorso</small>
+          <small>{{ ui("Tempo trascorso", "Elapsed time") }}</small>
         </div>
         <div class="stat wide">
-          <span id="folderName">In preparazione…</span>
-          <small>Destinazione del download</small>
+          <span id="folderName">{{ ui("In preparazione…", "Preparing…") }}</span>
+          <small>{{ ui("Destinazione del download", "Download destination") }}</small>
         </div>
       </div>
 
-      <div class="progress-track" role="progressbar" aria-label="Avanzamento dei brani completati" aria-valuemin="0" aria-valuemax="100" id="progressTrack"><div id="progressBar" class="progress-bar indeterminate"></div></div>
+      <div class="progress-track" role="progressbar" aria-label="{{ ui("Avanzamento dei brani completati", "Completed track progress") }}" aria-valuemin="0" aria-valuemax="100" id="progressTrack"><div id="progressBar" class="progress-bar indeterminate"></div></div>
 
       <div class="actions" id="runningActions">
-        <button id="cancelBtn" class="danger-soft">Annulla download</button>
+        <button id="cancelBtn" class="danger-soft">{{ ui("Annulla download", "Cancel download") }}</button>
       </div>
 
       <div class="actions hidden" id="doneActions">
-        <button id="openFolderBtn" class="primary">Apri cartella</button>
-        <button id="retryMissingBtn" class="secondary hidden">Riprova mancanti</button>
-        <a id="zipBtn" class="secondary button-link{% if spotdl_official %} hidden{% endif %}" href="#">Crea ZIP su richiesta</a>
-        <button id="exportToggle" class="secondary{% if spotdl_official %} hidden{% endif %}" type="button" aria-expanded="false" aria-controls="exportPanel">Salva in altri formati</button>
-        <button id="newDownloadBtn" class="secondary">Nuovo download</button>
-        <button id="clearBtn" class="ghost danger-text{% if spotdl_official %} hidden{% endif %}">Elimina MP3 di questo download</button>
+        <button id="openFolderBtn" class="primary">{{ ui("Apri cartella", "Open folder") }}</button>
+        <button id="retryMissingBtn" class="secondary hidden">{{ ui("Riprova mancanti", "Retry missing tracks") }}</button>
+        <a id="zipBtn" class="secondary button-link{% if spotdl_official %} hidden{% endif %}" href="#">{{ ui("Crea ZIP su richiesta", "Create ZIP on demand") }}</a>
+        <button id="exportToggle" class="secondary{% if spotdl_official %} hidden{% endif %}" type="button" aria-expanded="false" aria-controls="exportPanel">{{ ui("Salva in altri formati", "Save in other formats") }}</button>
+        <button id="newDownloadBtn" class="secondary">{{ ui("Nuovo download", "New download") }}</button>
+        <button id="clearBtn" class="ghost danger-text{% if spotdl_official %} hidden{% endif %}">{{ ui("Elimina MP3 di questo download", "Delete MP3s from this download") }}</button>
       </div>
 
       <section id="exportPanel" class="export-panel hidden" aria-labelledby="exportHeading">
-        <div class="eyebrow">ESPORTAZIONE LOCALE</div>
-        <h3 id="exportHeading">Salva in un altro formato audio</h3>
-        <p class="export-intro">Scegli una traccia o tutti gli MP3 disponibili. L'app crea una sottocartella separata nella destinazione del download, senza riscaricare nulla e senza modificare gli originali.</p>
+        <div class="eyebrow">{{ ui("ESPORTAZIONE LOCALE", "LOCAL EXPORT") }}</div>
+        <h3 id="exportHeading">{{ ui("Salva in un altro formato audio", "Save in another audio format") }}</h3>
+        <p class="export-intro">{{ ui("Scegli una traccia o tutti gli MP3 disponibili. L'app crea una sottocartella separata nella destinazione del download, senza riscaricare nulla e senza modificare gli originali.", "Choose a track or all available MP3s. The app creates a separate subfolder without downloading again or changing originals.") }}</p>
         <div class="export-controls">
           <label for="exportFormat">Formato
             <select id="exportFormat">
               <option value="wav">WAV · PCM 16 bit</option>
-              <option value="flac">FLAC · compressione senza perdita ulteriore</option>
+              <option value="flac">{{ ui("FLAC · compressione senza perdita ulteriore", "FLAC · lossless compression") }}</option>
               <option value="m4a">M4A · AAC 256 kb/s</option>
               <option value="opus">Opus · 160 kb/s</option>
               <option value="ogg">OGG · Vorbis</option>
@@ -270,77 +271,77 @@
             </select>
           </label>
           <label for="exportTrack">Tracce
-            <select id="exportTrack"><option value="">Tutte le tracce disponibili</option></select>
+            <select id="exportTrack"><option value="">{{ ui("Tutte le tracce disponibili", "All available tracks") }}</option></select>
           </label>
         </div>
-        <p class="export-hint" id="exportHint">WAV non compresso, utile per editing audio. Partendo da MP3 non si recupera la qualità originale.</p>
+        <p class="export-hint" id="exportHint">{{ ui("WAV non compresso, utile per editing audio. Partendo da MP3 non si recupera la qualità originale.", "Uncompressed WAV for audio editing. Converting MP3 cannot restore original quality.") }}</p>
         <div class="actions">
-          <button id="exportStart" type="button" class="primary">Esporta audio</button>
-          <button id="exportOpen" type="button" class="secondary hidden">Apri cartella esportata</button>
+          <button id="exportStart" type="button" class="primary">{{ ui("Esporta audio", "Export audio") }}</button>
+          <button id="exportOpen" type="button" class="secondary hidden">{{ ui("Apri cartella esportata", "Open export folder") }}</button>
         </div>
         <p id="exportStatus" role="status" aria-live="polite"></p>
-        <progress id="exportProgress" class="hidden" value="0" max="1" aria-label="Avanzamento esportazione"></progress>
+        <progress id="exportProgress" class="hidden" value="0" max="1" aria-label="{{ ui("Avanzamento esportazione", "Export progress") }}"></progress>
         <pre id="exportErrors" class="export-errors hidden"></pre>
       </section>
 
-      <p class="zip-note hidden" id="zipNote">Lo ZIP viene creato temporaneamente solo quando premi il pulsante. Non rimane alcun doppione nella destinazione scelta.</p>
+      <p class="zip-note hidden" id="zipNote">{{ ui("Lo ZIP viene creato temporaneamente solo quando premi il pulsante. Non rimane alcun doppione nella destinazione scelta.", "The ZIP is created temporarily on demand. No duplicate remains in the selected destination.") }}</p>
 
       <section class="files-wrap">
         <div class="section-title">
           <div>
-            <div class="eyebrow">TRACCE</div>
-            <h3>Tracce Spotify</h3>
-            <p class="tracks-summary" id="trackSummary" aria-live="polite">L’elenco apparirà dopo la lettura di Spotify.</p>
+            <div class="eyebrow">{{ ui("TRACCE", "TRACKS") }}</div>
+            <h3>{{ ui("Tracce Spotify", "Spotify tracks") }}</h3>
+            <p class="tracks-summary" id="trackSummary" aria-live="polite">{{ ui("L’elenco apparirà dopo la lettura di Spotify.", "Tracks appear after reading Spotify.") }}</p>
           </div>
-          <span id="metadataHint" class="hint">Tag ID3 incorporati negli MP3</span>
+          <span id="metadataHint" class="hint">{{ ui("Tag ID3 incorporati negli MP3", "ID3 tags embedded in MP3s") }}</span>
         </div>
 
-        <div class="track-filters hidden" id="trackFilters" role="group" aria-label="Filtra tracce">
-          <button type="button" class="filter-chip active" data-track-filter="all" aria-pressed="true">Tutte</button>
-          <button type="button" class="filter-chip" data-track-filter="pending" aria-pressed="false">Da completare</button>
-          <button type="button" class="filter-chip" data-track-filter="ready" aria-pressed="false">MP3 pronti</button>
+        <div class="track-filters hidden" id="trackFilters" role="group" aria-label="{{ ui("Filtra tracce", "Filter tracks") }}">
+          <button type="button" class="filter-chip active" data-track-filter="all" aria-pressed="true">{{ ui("Tutte", "All") }}</button>
+          <button type="button" class="filter-chip" data-track-filter="pending" aria-pressed="false">{{ ui("Da completare", "Pending") }}</button>
+          <button type="button" class="filter-chip" data-track-filter="ready" aria-pressed="false">{{ ui("MP3 pronti", "MP3s ready") }}</button>
         </div>
-        <div class="table-shell" role="region" aria-label="Elenco delle tracce" tabindex="0">
+        <div class="table-shell" role="region" aria-label="{{ ui("Elenco delle tracce", "Track list") }}" tabindex="0">
           <table class="tracks-table">
             <thead>
               <tr>
                 <th>#</th>
-                <th>Titolo</th>
-                <th>Artista</th>
+                <th>{{ ui("Titolo", "Title") }}</th>
+                <th>{{ ui("Artista", "Artist") }}</th>
                 <th>Album</th>
-                <th>Durata</th>
-                <th>Stato</th>
+                <th>{{ ui("Durata", "Duration") }}</th>
+                <th>{{ ui("Stato", "Status") }}</th>
                 <th>File</th>
               </tr>
             </thead>
             <tbody id="filesBody">
-              <tr class="empty-row"><td colspan="7">Sto preparando l’elenco delle tracce Spotify…</td></tr>
+              <tr class="empty-row"><td colspan="7">{{ ui("Sto preparando l’elenco delle tracce Spotify…", "Preparing the Spotify track list…") }}</td></tr>
             </tbody>
           </table>
         </div>
       </section>
 
       <details class="logs-wrap">
-        <summary>Log tecnico</summary>
-        <pre id="logs">In attesa…</pre>
+        <summary>{{ ui("Log tecnico", "Technical log") }}</summary>
+        <pre id="logs">{{ ui("In attesa…", "Waiting…") }}</pre>
       </details>
     </section>
 
     <section class="library-section{% if preview_catalog %} hidden{% endif %}">
       <div class="section-title library-title">
         <div>
-          <div class="eyebrow">LIBRERIA LOCALE</div>
-          <h2>Download recenti</h2>
+          <div class="eyebrow">{{ ui("LIBRERIA LOCALE", "LOCAL LIBRARY") }}</div>
+          <h2>{{ ui("Download recenti", "Recent downloads") }}</h2>
         </div>
-        <button id="refreshLibraryBtn" class="ghost small">Aggiorna</button>
+        <button id="refreshLibraryBtn" class="ghost small">{{ ui("Aggiorna", "Refresh") }}</button>
       </div>
       <div id="libraryGrid" class="library-grid">
-        <div class="library-empty">Nessun download disponibile.</div>
+        <div class="library-empty">{{ ui("Nessun download disponibile.", "No downloads available.") }}</div>
       </div>
     </section>
 
     <footer>
-      <span id="footerText">{% if preview_catalog %}Elaborazione locale; richieste di catalogo e sorgenti solo su azione esplicita. / Local processing; catalog and source requests only on explicit action.{% else %}Tutto gira in locale, su <code>127.0.0.1</code>. Dentro <code>downloads</code> restano soltanto cartelle musicali e MP3.{% endif %}</span>
+      <span id="footerText">{% if preview_catalog %}{{ ui("Elaborazione locale; richieste di catalogo e sorgenti solo su azione esplicita.", "Local processing; catalog and source requests only on explicit action.") }}{% else %}Tutto gira in locale, su <code>127.0.0.1</code>. Dentro <code>downloads</code> restano soltanto cartelle musicali e MP3.{% endif %}</span>
     </footer>
   </main>
 
@@ -349,37 +350,37 @@
     <div class="modal-card">
       <div class="modal-head">
         <div>
-          <div class="eyebrow">PRIMA DI SCARICARE</div>
-          <h2 id="downloadModalTitle">Dove e come vuoi salvare gli MP3?</h2>
-          <p>La scelta vale per questo download. Lo stesso link, con la stessa struttura e destinazione, riutilizza i file già presenti.</p>
+          <div class="eyebrow">{{ ui("PRIMA DI SCARICARE", "BEFORE DOWNLOADING") }}</div>
+          <h2 id="downloadModalTitle">{{ ui("Dove e come vuoi salvare gli MP3?", "Where and how should MP3s be saved?") }}</h2>
+          <p>{{ ui("La scelta vale per questo download. Lo stesso link, con la stessa struttura e destinazione, riutilizza i file già presenti.", "These options apply to this download. The same link, layout and destination reuse existing files.") }}</p>
         </div>
-        <button id="downloadModalClose" class="modal-close" type="button" aria-label="Chiudi">×</button>
+        <button id="downloadModalClose" class="modal-close" type="button" aria-label="{{ ui("Chiudi", "Close") }}">×</button>
       </div>
 
       <section class="modal-section">
         <div class="modal-section-title">
           <div>
             <span class="step-number">1</span>
-            <strong>Destinazione base</strong>
+            <strong>{{ ui("Destinazione base", "Base destination") }}</strong>
           </div>
-          <small>{% if spotdl_official %}Cartella scelta da te / Your selected folder{% else %}Predefinita: cartella <code>downloads</code> dell’app{% endif %}</small>
+          <small>{% if spotdl_official %}{{ ui("Cartella scelta da te", "Your selected folder") }}{% else %}{{ ui("Predefinita: cartella downloads dell’app", "Default: application downloads folder") }}{% endif %}</small>
         </div>
         <div class="destination-shell">
-          <input id="destinationPath" type="text"{% if spotdl_official %} readonly{% endif %} spellcheck="false" autocomplete="off" aria-label="Cartella di destinazione">
-          <button id="browseDestinationBtn" class="secondary" type="button">Scegli cartella…</button>
-          <button id="resetDestinationBtn" class="ghost{% if spotdl_official %} hidden{% endif %}" type="button">Usa Downloads</button>
+          <input id="destinationPath" type="text"{% if spotdl_official %} readonly{% endif %} spellcheck="false" autocomplete="off" aria-label="{{ ui("Cartella di destinazione", "Destination folder") }}">
+          <button id="browseDestinationBtn" class="secondary" type="button">{{ ui("Scegli cartella…", "Choose folder…") }}</button>
+          <button id="resetDestinationBtn" class="ghost{% if spotdl_official %} hidden{% endif %}" type="button">{{ ui("Usa Downloads", "Use Downloads") }}</button>
         </div>
-        <small class="destination-help">{% if spotdl_official %}Scegli una cartella esistente con il selettore nativo. / Choose an existing folder using the native picker.{% else %}Puoi usare il selettore del sistema oppure incollare un percorso assoluto. La cartella viene creata se non esiste.{% endif %}</small>
-        <div class="destination-status" id="destinationStatus">Destinazione predefinita dell’app</div>
+        <small class="destination-help">{% if spotdl_official %}{{ ui("Scegli una cartella esistente con il selettore nativo.", "Choose an existing folder using the native picker.") }}{% else %}{{ ui("Puoi usare il selettore del sistema oppure incollare un percorso assoluto. La cartella viene creata se non esiste.", "Use the native folder picker or paste an absolute path. The folder is created if it does not exist.") }}{% endif %}</small>
+        <div class="destination-status" id="destinationStatus">{{ ui("Destinazione predefinita dell’app", "Default application destination") }}</div>
       </section>
 
       <section class="modal-section">
         <div class="modal-section-title">
           <div>
             <span class="step-number">2</span>
-            <strong>Struttura delle cartelle</strong>
+            <strong>{{ ui("Struttura delle cartelle", "Folder layout") }}</strong>
           </div>
-          <small>Vedi subito un esempio reale sotto</small>
+          <small>{{ ui("Vedi subito un esempio reale sotto", "See a live example below") }}</small>
         </div>
 
         <div class="layout-grid" id="layoutGrid">
@@ -387,8 +388,8 @@
             <input type="radio" name="outputLayout" value="content" checked>
             <span class="layout-radio"></span>
             <span class="layout-copy">
-              <strong>Cartella del contenuto <em>Consigliata</em></strong>
-              <small>Playlist, album o brano restano separati e facili da riaprire.</small>
+              <strong>{{ ui("Cartella del contenuto", "Content folder") }} <em>{{ ui("Consigliata", "Recommended") }}</em></strong>
+              <small>{{ ui("Playlist, album o brano restano separati e facili da riaprire.", "Playlists, albums and tracks stay separate and easy to find.") }}</small>
             </span>
           </label>
 
@@ -396,8 +397,8 @@
             <input type="radio" name="outputLayout" value="flat">
             <span class="layout-radio"></span>
             <span class="layout-copy">
-              <strong>File direttamente</strong>
-              <small>Nessuna sottocartella: gli MP3 finiscono liberi nella destinazione scelta.</small>
+              <strong>{{ ui("File direttamente", "Files directly") }}</strong>
+              <small>{{ ui("Nessuna sottocartella: gli MP3 finiscono liberi nella destinazione scelta.", "No subfolder: MP3s go directly into the selected destination.") }}</small>
             </span>
           </label>
 
@@ -406,7 +407,7 @@
             <span class="layout-radio"></span>
             <span class="layout-copy">
               <strong>Album</strong>
-              <small>Crea una cartella per l’album di ogni brano.</small>
+              <small>{{ ui("Crea una cartella per l’album di ogni brano.", "Create a folder for each track’s album.") }}</small>
             </span>
           </label>
 
@@ -414,8 +415,8 @@
             <input type="radio" name="outputLayout" value="artist">
             <span class="layout-radio"></span>
             <span class="layout-copy">
-              <strong>Artista</strong>
-              <small>Raggruppa i brani direttamente sotto il nome dell’artista.</small>
+              <strong>{{ ui("Artista", "Artist") }}</strong>
+              <small>{{ ui("Raggruppa i brani direttamente sotto il nome dell’artista.", "Group tracks by artist.") }}</small>
             </span>
           </label>
 
@@ -423,8 +424,8 @@
             <input type="radio" name="outputLayout" value="artist_album">
             <span class="layout-radio"></span>
             <span class="layout-copy">
-              <strong>Artista / Album</strong>
-              <small>Struttura da libreria musicale classica, ordinata per artista e album.</small>
+              <strong>{{ ui("Artista / Album", "Artist / Album") }}</strong>
+              <small>{{ ui("Struttura da libreria musicale classica, ordinata per artista e album.", "Classic music library layout by artist and album.") }}</small>
             </span>
           </label>
 
@@ -432,16 +433,16 @@
             <input type="radio" name="outputLayout" value="content_artist_album">
             <span class="layout-radio"></span>
             <span class="layout-copy">
-              <strong>Contenuto / Artista / Album</strong>
-              <small>Ideale per playlist: mantiene il contenitore e organizza anche ciò che c’è dentro.</small>
+              <strong>{{ ui("Contenuto / Artista / Album", "Content / Artist / Album") }}</strong>
+              <small>{{ ui("Ideale per playlist: mantiene il contenitore e organizza anche ciò che c’è dentro.", "Ideal for playlists: preserve the collection and organize its contents.") }}</small>
             </span>
           </label>
         </div>
 
         <div class="layout-preview-box">
           <div class="layout-preview-head">
-            <span>ANTEPRIMA STRUTTURA</span>
-            <span id="layoutPreviewBadge" class="type-chip">Cartella contenuto</span>
+            <span>{{ ui("ANTEPRIMA STRUTTURA", "LAYOUT PREVIEW") }}</span>
+            <span id="layoutPreviewBadge" class="type-chip">{{ ui("Cartella contenuto", "Content folder") }}</span>
           </div>
           <pre id="layoutTree" class="layout-tree">downloads/
 └── Nome contenuto/
@@ -453,7 +454,7 @@
       <section class="filename-rule">
         <div class="filename-icon">♪</div>
         <div>
-          <strong>Nomi file automatici</strong>
+          <strong>{{ ui("Nomi file automatici", "Automatic filenames") }}</strong>
           <p id="filenameRuleText">Non devi scegliere il numero disco: per un album con un solo disco l’app usa <code>01 Nome canzone.mp3</code>, <code>02 Nome canzone.mp3</code>, ecc. Solo quando i metadata indicano più dischi usa <code>1-01</code>, <code>2-01</code>, ecc.</p>
         </div>
       </section>
@@ -461,8 +462,8 @@
       <div id="modalError" class="error hidden"></div>
 
       <div class="modal-actions">
-        <button id="cancelModalBtn" class="ghost" type="button">Annulla</button>
-        <button id="confirmDownloadBtn" class="primary" type="button">Avvia download</button>
+        <button id="cancelModalBtn" class="ghost" type="button">{{ ui("Annulla", "Cancel") }}</button>
+        <button id="confirmDownloadBtn" class="primary" type="button">{{ ui("Avvia download", "Start download") }}</button>
       </div>
     </div>
   </div>

@@ -2857,7 +2857,7 @@ def spotdl_configuration_available():
 
 @app.get("/")
 def index():
-    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG, spotdl_official=SPOTDL_OFFICIAL, spotdl_configuration_available=spotdl_configuration_available())
+    return render_template("index.html", preview_fixture=DESKTOP_PREVIEW_FIXTURE, preview_catalog=DESKTOP_PREVIEW_CATALOG, spotdl_official=SPOTDL_OFFICIAL, spotdl_configuration_available=spotdl_configuration_available(), ui_language="en" if (DESKTOP_PREVIEW_CATALOG or DESKTOP_PREVIEW_FIXTURE) and os.environ.get("TTF_UI_LANGUAGE") == "en" else "it")
 
 
 @app.post("/api/local-export/spotify-config")

@@ -7,6 +7,28 @@ const os = require('node:os');
 const path = require('node:path');
 const { localText } = require('../static/local-preview-i18n.js');
 let language = 'en';
+let nextLanguage = null;
+const languageFile = () => path.join(app.getPath('userData'), 'language.txt');
+function readLanguage(fallback) {
+  try {
+    const saved = fs.readFileSync(languageFile(), 'utf8').trim();
+    return ['it', 'en'].includes(saved) ? saved : fallback;
+  } catch { return fallback; }
+}
+function selectLanguage(value) {
+  if (!['it', 'en'].includes(value) || smoke) return;
+  const file = languageFile();
+  const temp = file + '.' + randomBytes(8).toString('hex') + '.tmp';
+  try {
+    fs.mkdirSync(path.dirname(file), {recursive: true});
+    fs.writeFileSync(temp, value + '\n', {encoding: 'utf8', mode: 0o600, flag: 'wx'});
+    fs.renameSync(temp, file);
+    nextLanguage = value;
+    dialog.showMessageBox(win, {type: 'info', message: language === 'it' ? 'Lingua salvata. Riavvia Track to File per applicarla.' : 'Language saved. Restart Track to File to apply it.'});
+  } catch {
+    dialog.showErrorBox('Track to File', language === 'it' ? 'Impossibile salvare la lingua.' : 'Could not save language.');
+  } finally { try { fs.unlinkSync(temp); } catch {} }
+}
 const t = (key, values) => localText(language, key, values);
 
 // Desktop shell; only the approved catalog and explicit audio sources are enabled.
@@ -97,6 +119,7 @@ function start() {
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
     TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : previewFixture ? 'preview-fixture' : previewCatalog ? 'preview-catalog' : '1',
     TTF_LOCAL_EXPORT_TOKEN: localExportEnabled ? localToken : '' };
+  env.TTF_UI_LANGUAGE = (catalogSmoke || previewSmoke || (!smoke && language === 'en')) ? 'en' : 'it';
   delete env.TTF_LEGACY_ROOT;
   delete env.TTF_DATA_ROOT;
   if (!persistentProfile) env.TTF_DATA_ROOT = scratch;
@@ -228,6 +251,10 @@ function installLocalMenu(origin) {
       } },
       { role: 'quit', label: t('Quit') },
     ] },
+    { label: language === 'it' ? 'Lingua' : 'Language', submenu: [
+      { id: 'language-it', label: 'Italiano', type: 'radio', checked: (nextLanguage || language) === 'it', click: () => selectLanguage('it') },
+      { id: 'language-en', label: 'English', type: 'radio', checked: (nextLanguage || language) === 'en', click: () => selectLanguage('en') },
+    ] },
   ]));
   win.on('close', event => {
     if (!stopping && !confirmClose()) event.preventDefault();
@@ -281,6 +308,7 @@ app.whenReady().then(async () => {
   // Exercise Italian on Linux CI and English on Windows CI; normal launches follow the OS.
   language = localMenuSmoke ? (process.platform === 'linux' ? 'it' : 'en')
     : localExportEnabled && /^it(?:[-_]|$)/i.test(app.getLocale()) ? 'it' : 'en';
+  if (!smoke) language = readLanguage(language);
   const origin = await start();
   const trusted = url => { try { const parsed = new URL(url); return parsed.protocol === 'http:' && parsed.origin === origin; } catch { return false; } };
   const isolated = session.fromPartition('ttf-spike');
@@ -336,6 +364,12 @@ app.whenReady().then(async () => {
   const catalogSmokeFixture = catalogSmoke ? require('./catalog_smoke.cjs')(catalogSmokeRoot) : null;
   if (catalogSmokeFixture) localDialogs = catalogSmokeFixture.dialogs;
   const localActions = localExportEnabled ? installLocalMenu(origin) : null;
+  if (smoke && localExportEnabled) {
+    const menu = Menu.getApplicationMenu();
+    const it = menu.getMenuItemById('language-it'), en = menu.getMenuItemById('language-en');
+    if (!it || !en || it.type !== 'radio' || en.type !== 'radio' || it.checked === en.checked) throw Error('Language menu smoke failed');
+    console.log('PASS: native language selection menu');
+  }
   const validQuality = (format, bitrate) => ['mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg', 'aiff'].includes(format) &&
     ['auto', '128k', '192k', '256k', '320k'].includes(bitrate) && (format === 'mp3' || bitrate === 'auto');
   if (previewCatalog) ipcMain.handle('ttf:convert-catalog', (event, ...args) => {

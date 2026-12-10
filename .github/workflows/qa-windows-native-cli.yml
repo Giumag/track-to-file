@@ -1,0 +1,84 @@
+name: Targeted Windows native spotDL contract
+# Isolated QA branch, not a recurring release or ordinary PR workflow.
+on:
+  push:
+    branches: [qa/windows-native-cli]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-cli-windows:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    env:
+      PYTHONUTF8: '1'
+      PIP_NO_INPUT: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ecf4ba891a005785101badd0c2a471927b630da1
+          path: .runtime-audit
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          name: spotapi-source-candidate
+          run-id: 48521655047
+          github-token: ${{ github.token }}
+          path: .source-wheel
+      - name: Install the same verified candidate wheels
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PYTHON'
+          import hashlib, os
+          from pathlib import Path
+          assert os.environ['RUNNER_ARCH'] == 'X64'
+          wheel, = Path('.source-wheel').glob('spotapi-1.2.8-*.whl')
+          digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+          assert digest == '5671f8857a51d5d5744a890e418c9ece92484ecad84278ed032509aa6497fbb2'
+          lock = Path('.runtime-audit/locks/candidate/windows-latest-python313.txt')
+          lines = lock.read_text().splitlines()
+          old = 'spotapi==1.2.8 --hash=sha256:dc5716b215ef207b97249a70347965981c30102899dbe727b1b5f1e643ba179e'
+          assert lines.count(old) == 1
+          lines.remove(old)
+          Path('runtime-download.txt').write_text('\n'.join(lines) + '\n')
+          Path('runtime-candidate.txt').write_text('\n'.join(lines + ['spotapi==1.2.8 --hash=sha256:' + digest]) + '\n')
+          PYTHON
+          python -m pip download --only-binary=:all: --no-deps --require-hashes --index-url https://pypi.org/simple -r runtime-download.txt -d .source-wheel
+          python -m venv .candidate-venv
+          .candidate-venv/Scripts/python.exe -m pip install --no-index --only-binary=:all: --find-links .source-wheel --require-hashes -r runtime-candidate.txt
+          .candidate-venv/Scripts/python.exe -m pip check
+      - name: Reuse the hash-pinned FFmpeg test binary (not for distribution)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'ffmpeg-test.zip'
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip' -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd') { throw 'FFmpeg test artifact hash mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'ffmpeg-test'
+          Expand-Archive -LiteralPath $archive -DestinationPath $dir
+          $exe = @(Get-ChildItem -LiteralPath $dir -Filter 'ffmpeg.exe' -Recurse -File)
+          if ($exe.Count -ne 1) { throw 'Expected one FFmpeg executable' }
+          $exe[0].Directory.FullName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Actual spotDL CLI and desktop admission (loopback test audio only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate=.candidate-venv/Scripts/python.exe
+          "$candidate" -m spotdl --version
+          "$candidate" tests/spotdl_runtime_m2.py
+          "$candidate" tests/spotdl_runtime_m2.py --audio-contract 2>&1 | tee native-cli-windows.log
+          grep -F 'PASS: parent admission -> original run_spotdl -> actual CLI save/download -> selected MP3' native-cli-windows.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: windows-native-cli-contract-evidence
+          path: native-cli-windows.log
+          if-no-files-found: warn
+          retention-days: 7

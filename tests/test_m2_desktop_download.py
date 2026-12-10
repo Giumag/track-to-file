@@ -26,6 +26,9 @@ def main():
         package.mkdir(parents=True)
         (package.parent / '__init__.py').touch()
         (package / '__init__.py').touch()
+        (package.parent / '__main__.py').write_text(
+            'from spotdl.console.entry_point import console_entry_point\n'
+            'console_entry_point()\n', encoding='utf-8')
         (package / 'entry_point.py').write_text(
             'import sys\n'
             'def console_entry_point():\n'
@@ -77,7 +80,7 @@ def main():
             app.jobs[job_id] = {'logs': deque(), 'cancel_requested': False}
             cmd = app.build_manifest_command(URL, root / 'fixture.spotdl', entity_type='track', options={})
             with patch.object(app.subprocess, 'Popen', wraps=subprocess.Popen) as spawn:
-                assert app.run_process(job_id, cmd) == 0
+                assert app.run_process(job_id, cmd) == 0, list(app.jobs[job_id]['logs'])
                 assert all(secret not in str(spawn.call_args.args[0]) for secret in CREDENTIALS)
             assert list(app.jobs[job_id]['logs']) == ['[redacted] [redacted] [redacted]']
             assert not app.processes

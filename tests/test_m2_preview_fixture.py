@@ -41,7 +41,7 @@ def test_catalog():
 def test_http():
     token = secrets.token_hex(32)
     with tempfile.TemporaryDirectory() as profile:
-        env = {**os.environ, 'TTF_DESKTOP_SESSION_TOKEN': token, 'TTF_DESKTOP_SPIKE': 'preview-fixture', 'TTF_DATA_ROOT': profile}
+        env = {**os.environ, 'TTF_DESKTOP_SESSION_TOKEN': token, 'TTF_DESKTOP_SPIKE': 'preview-fixture', 'TTF_DATA_ROOT': profile, 'TTF_UI_LANGUAGE': 'en'}
         env.pop('TTF_LEGACY_ROOT', None)
         proc = subprocess.Popen([sys.executable, '-u', 'app.py'], cwd=ROOT, env=env,
                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -66,6 +66,7 @@ def test_http():
             assert call('/', headers=auth, method='GET')[0] == 200
             page = call('/', headers=auth, method='GET')[1]
             assert b'data-preview-fixture="true"' in page and b'Offline demo' in page
+            assert b'<html lang="en">' in page and b'Demo offline:' not in page
             for headers in ({}, {'X-Track-To-File-Session': '0' * 64}, {**auth, 'Origin': 'http://evil.invalid'},
                             {**auth, 'Host': 'evil.invalid'}, {**auth, 'Sec-Fetch-Site': 'cross-site'}):
                 assert call('/api/preview', {'url': SHORT}, headers)[0] == 403

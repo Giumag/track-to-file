@@ -24,3 +24,14 @@ for official in (False, True):
         assert "Formato / Format" not in html
         assert ("id=\"spotifyConfig\"" in html) == (not official)
 print("PASS: Italian and English desktop templates, separate labels and preserved controls")
+
+for lang in ("it", "en"):
+    html = template.render(preview_catalog=False, preview_fixture=True,
+                           spotdl_official=False, spotdl_configuration_available=False,
+                           ui_language=lang)
+    expected, forbidden = (("Demo offline:", "Offline demo:") if lang == "it"
+                           else ("Offline demo:", "Demo offline:"))
+    assert f'<html lang="{lang}">' in html
+    assert expected in html and forbidden not in html
+    assert 'data-preview-fixture="true"' in html
+print("PASS: offline fixture text follows the selected language")

@@ -55,6 +55,9 @@ const crashSmoke = smoke && process.argv.includes('--smoke-worker-crash');
 const exportSmoke = smoke && process.argv.includes('--smoke-export');
 const localMenuSmoke = smoke && process.argv.includes('--smoke-local-menu');
 const profileSmoke = smoke && process.argv.includes('--smoke-persistent-profile');
+// Normal users never see or submit developer credentials. Keep the existing
+// explicit developer launch and disposable runtime smoke available.
+const developerSpotify = profileSmoke || (!smoke && process.argv.includes('--developer-spotify'));
 const previewSmoke = !packaged && smoke && process.argv.includes('--smoke-preview');
 const catalogSmoke = !packaged && smoke && process.argv.includes('--smoke-catalog');
 let catalogSmokeRoot;
@@ -119,6 +122,7 @@ function start() {
   const env = { ...process.env, TTF_DESKTOP_SESSION_TOKEN: token,
     TTF_DESKTOP_SPIKE: exportSmoke ? 'export-test' : localExport ? 'local-export' : previewFixture ? 'preview-fixture' : previewCatalog ? 'preview-catalog' : '1',
     TTF_LOCAL_EXPORT_TOKEN: localExportEnabled ? localToken : '' };
+  env.TTF_DEVELOPER_SPOTIFY = developerSpotify ? '1' : '0';
   env.TTF_UI_LANGUAGE = (catalogSmoke || previewSmoke || (!smoke && language === 'en')) ? 'en' : 'it';
   delete env.TTF_LEGACY_ROOT;
   delete env.TTF_DATA_ROOT;
@@ -449,7 +453,7 @@ app.whenReady().then(async () => {
       return downloadRequest(route, {});
     });
     ipcMain.handle('ttf:spotify-config', (event, ...args) => {
-      if (!trusted(event) || args.length !== 3 || args.some((value, i) => typeof value !== 'string' || value.length > (i === 2 ? 4096 : 128)))
+      if (!developerSpotify || !trusted(event) || args.length !== 3 || args.some((value, i) => typeof value !== 'string' || value.length > (i === 2 ? 4096 : 128)))
         throw Error('Untrusted Spotify configuration request');
       return localActions.configureSpotify(...args);
     });

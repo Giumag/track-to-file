@@ -95,13 +95,19 @@ def main():
              patch.object(app, 'DESKTOP_SPIKE', 'preview-catalog'), \
              patch.object(app, 'DESKTOP_PREVIEW_CATALOG', True), \
              patch.object(app, 'LOCAL_EXPORT_TOKEN', 'cd'*32), \
-             patch.object(app, 'SPOTDL_OFFICIAL', False):
+             patch.object(app, 'SPOTDL_OFFICIAL', False), \
+             patch.object(app, 'DESKTOP_DEVELOPER_SPOTIFY', True):
             client = app.app.test_client()
             base = f'http://127.0.0.1:{app.PORT}'
             headers = {app.SESSION_HEADER: 'ab'*32}
             config_path = '/api/local-export/spotify-config'
             credentials = dict(client_id='fixture-id', client_secret=secret, access_token='')
             parent = {**headers, 'X-Track-To-File-Local-Export': 'cd'*32}
+            with patch.object(app, 'DESKTOP_DEVELOPER_SPOTIFY', False):
+                normal = client.get('/', base_url=base, headers=headers).get_data(as_text=True)
+                assert 'id="spotifyConfig"' not in normal and 'id="spotdlUnavailable"' in normal
+                assert client.post(config_path, json=credentials, base_url=base, headers=parent).status_code == 403
+                assert not app.SPOTDL_OFFICIAL and init.call_count == 0
             assert 'spotifyConfig' in client.get('/', base_url=base, headers=headers).get_data(as_text=True)
             assert client.post(config_path, json=credentials, base_url=base).status_code == 403
             assert client.post(config_path, json=credentials, base_url=base, headers=headers).status_code == 403

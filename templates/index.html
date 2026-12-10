@@ -27,7 +27,7 @@
     <section class="hero">
       <div class="badge">{% if preview_catalog %}DESKTOP · LOCAL{% else %}{{ ui("WEB APP LOCALE", "LOCAL WEB APP") }}{% endif %}</div>
       <h1>{% if preview_catalog %}{{ ui("Esporta la tua musica", "Export your music") }}{% elif preview_fixture %}{{ ui("Anteprima musicale", "Music preview") }}{% else %}Da Spotify agli MP3,<br><span>senza giri inutili.</span>{% endif %}</h1>
-      <p class="lead">{% if preview_fixture %}{{ ui("Prova il catalogo sintetico", "Try the synthetic catalog.") }}{% elif spotdl_official %}{{ ui("Catalogo spotDL · API ufficiale Spotify", "spotDL catalog · official Spotify API.") }}{% elif preview_catalog %}{{ ui("Cerca nel catalogo aperto MusicBrainz.", "Look up the open MusicBrainz catalog.") }}{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
+      <p class="lead">{% if preview_fixture %}{{ ui("Prova il catalogo sintetico", "Try the synthetic catalog.") }}{% elif spotdl_official %}{{ ui("Catalogo spotDL · API ufficiale Spotify", "spotDL catalog · official Spotify API.") }}{% elif preview_catalog %}{{ ui("Il download diretto con spotDL non è attualmente disponibile.", "Direct spotDL download is currently unavailable.") }}{% else %}Incolla un brano, album, EP, compilation, playlist o artista. Trovi tutto ordinato, numerato e completo di metadata e copertina.{% endif %}</p>
     </section>
 
     <section class="card composer">
@@ -50,6 +50,7 @@
       {% elif spotdl_official %}
       <p>{{ ui("Download MP3 con spotDL e API ufficiale Spotify (anteprima: solo brani singoli). Solo contenuti e sorgenti autorizzati.", "spotDL MP3 download with the official Spotify API (preview: single tracks only). Authorized content and sources only.") }}</p>
       {% elif preview_catalog %}
+      <p id="spotdlUnavailable" role="status">{{ ui("L’accesso autorizzato al servizio non è ancora disponibile in questa build. Nessuna credenziale richiesta nell’uso normale. L’anteprima MusicBrainz è una funzione separata e non scarica audio.", "Authorized service access is not available in this build. Normal use does not ask for credentials. The MusicBrainz preview is a separate feature and does not download audio.") }}</p>
       <p>{{ ui("Solo link pubblici completi di brani, album e artisti. Il pulsante invia il link canonico a MusicBrainz, non a Spotify. Per esportare, scegli sorgenti autorizzate dopo aver elencato le tracce.", "Public full track, album and artist links only. The button sends the canonical link to MusicBrainz, not Spotify. Select authorized sources after listing tracks.") }}</p>
       {% endif %}
       {% if spotdl_configuration_available %}

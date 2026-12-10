@@ -58,6 +58,7 @@ if DESKTOP_SPIKE is not None and (DESKTOP_SPIKE not in {"1", "export-test", "loc
 
 DESKTOP_PREVIEW_FIXTURE = DESKTOP_SPIKE == "preview-fixture"
 DESKTOP_PREVIEW_CATALOG = DESKTOP_SPIKE == "preview-catalog"
+DESKTOP_DEVELOPER_SPOTIFY = os.environ.pop("TTF_DEVELOPER_SPOTIFY", "") == "1"
 _spotdl_credentials = tuple(os.environ.pop(name, "") for name in (
     "TTF_SPOTIFY_CLIENT_ID", "TTF_SPOTIFY_CLIENT_SECRET", "TTF_SPOTIFY_ACCESS_TOKEN"))
 SPOTDL_OFFICIAL = DESKTOP_PREVIEW_CATALOG and all(_spotdl_credentials[:2])
@@ -2847,7 +2848,7 @@ end run
 
 
 def spotdl_configuration_available():
-    if not DESKTOP_PREVIEW_CATALOG or SPOTDL_OFFICIAL:
+    if not DESKTOP_PREVIEW_CATALOG or not DESKTOP_DEVELOPER_SPOTIFY or SPOTDL_OFFICIAL:
         return False
     try:
         return version("spotdl") == "4.6.0"
@@ -2864,7 +2865,7 @@ def index():
 def api_spotify_config():
     """Parent-only, one-time, in-memory setup. Never echo or persist credentials."""
     global _spotdl_credentials, SPOTDL_OFFICIAL
-    if not DESKTOP_PREVIEW_CATALOG:
+    if not DESKTOP_PREVIEW_CATALOG or not DESKTOP_DEVELOPER_SPOTIFY:
         return jsonify({"error": "Spotify configuration unavailable."}), 403
     if request.content_length is None or request.content_length > 8192:
         return jsonify({"error": "Invalid Spotify configuration."}), 400

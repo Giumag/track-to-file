@@ -10,7 +10,7 @@ for official in (False, True):
     for lang in ("it", "en"):
         html = template.render(preview_catalog=True, preview_fixture=False,
                                spotdl_official=official,
-                               spotdl_configuration_available=not official,
+                               spotdl_configuration_available=False,
                                ui_language=lang)
         assert f'<html lang="{lang}">' in html
         expected, forbidden = (("Esporta la tua musica", "Export your music") if lang == "it"
@@ -22,7 +22,14 @@ for official in (False, True):
             assert f'name="outputLayout" value="{layout}"' in html
         assert "Anteprima / Preview" not in html
         assert "Formato / Format" not in html
-        assert ("id=\"spotifyConfig\"" in html) == (not official)
+        assert 'id="spotifyConfig"' not in html
+        assert ('id="spotdlUnavailable"' in html) == (not official)
+        assert ('data-download-enabled="true"' in html) == official
+        if not official:
+            dev = template.render(preview_catalog=True, preview_fixture=False,
+                                  spotdl_official=False, spotdl_configuration_available=True,
+                                  ui_language=lang)
+            assert 'id="spotifyConfig"' in dev
 print("PASS: Italian and English desktop templates, separate labels and preserved controls")
 
 for lang in ("it", "en"):

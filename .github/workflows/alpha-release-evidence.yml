@@ -1,11 +1,9 @@
 name: Windows alpha release evidence
 on:
+  # Long-lived PR path filters match accumulated changes, not each push.
+  # Deliberate milestone events also work before this workflow reaches main.
   pull_request:
-    paths:
-      - '.github/workflows/alpha-release-evidence.yml'
-      - 'desktop/alpha-release-evidence.sh'
-      - 'desktop/windows-preview-requirements.txt'
-      - 'desktop/windows-preview.ps1'
+    types: [ready_for_review, reopened]
   workflow_dispatch:
   workflow_call:
 permissions:

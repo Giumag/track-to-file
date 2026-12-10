@@ -1,25 +1,9 @@
 name: Source-built spotDL desktop runtime
 on:
+  # Long-lived PR path filters match accumulated changes, not each push.
+  # Deliberate milestone events also work before this workflow reaches main.
   pull_request:
-    paths:
-      - '.github/workflows/spotdl-runtime.yml'
-      - 'spotdl_catalog.py'
-      - 'app.py'
-      - 'templates/index.html'
-      - 'static/app.js'
-      - 'tests/test_desktop_language.py'
-      - 'desktop/main.cjs'
-      - 'desktop/build-audio-ffmpeg.sh'
-      - 'desktop/unix-provider-preview.sh'
-      - 'desktop/windows-preview.ps1'
-      - 'desktop/windows-local-provider-trial.ps1'
-      - 'desktop/windows-trial-bootstrap.ps1'
-      - 'desktop/windows-provider-trial-lock.txt'
-      - 'desktop/windows-wheel-notices.py'
-      - 'desktop/provider-sources.py'
-      - 'desktop/windows-alpha-smoke.ps1'
-      - 'desktop/windows-alpha.iss'
-      - 'tests/spotdl_runtime_m2.py'
+    types: [ready_for_review, reopened]
   workflow_dispatch:
 permissions:
   contents: read

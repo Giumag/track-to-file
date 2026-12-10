@@ -3,9 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   offline-linux:
     runs-on: ubuntu-24.04
@@ -116,6 +120,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Live public metadata and CC0 transport probes (separate evidence)
+        if: github.event_name == 'workflow_dispatch' || github.event.action == 'ready_for_review' || github.event.action == 'reopened'
         run: |
           python tests/test_m2_musicbrainz_preview.py --live
           python tests/test_m2_catalog_manifest.py --live
@@ -255,6 +260,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
   windows-preview:
+    # Full packaging remains a milestone gate, not a per-push regression.
+    if: github.event_name == 'workflow_dispatch' || github.event.action == 'ready_for_review' || github.event.action == 'reopened'
     runs-on: windows-latest
     timeout-minutes: 18
     steps:

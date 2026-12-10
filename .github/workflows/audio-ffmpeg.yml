@@ -1,14 +1,9 @@
 name: Experimental audio FFmpeg source build
 on:
+  # Long-lived PR path filters match accumulated changes, not each push.
+  # Deliberate milestone events also work before this workflow reaches main.
   pull_request:
-    paths:
-      - 'desktop/build-audio-ffmpeg.sh'
-      - 'desktop/windows-preview.ps1'
-      - 'desktop/windows-wheel-notices.py'
-      - 'desktop/windows-alpha.iss'
-      - 'desktop/windows-alpha-smoke.ps1'
-      - 'THIRD_PARTY_NOTICES.md'
-      - '.github/workflows/audio-ffmpeg.yml'
+    types: [ready_for_review, reopened]
   workflow_dispatch:
     inputs:
       retain_tested_installer:

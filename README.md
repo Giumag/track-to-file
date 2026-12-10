@@ -5,7 +5,7 @@ Local desktop audio utility for Windows, macOS and Linux, for audio you own or a
 ## Status
 
 - Original v3.7 baseline: tag `baseline-v3.7`, commit `1efce20e119e437a7df68ea214accd7b38a772b6`.
-- Development milestones: [roadmap](docs/m0/ROADMAP.md), [parity matrix](docs/m0/PARITY_MATRIX.md), [audit](docs/m0/AUDIT.md).
+- Development milestones: [current status, blockers and roadmap](docs/m0/ROADMAP.md), [parity matrix](docs/m0/PARITY_MATRIX.md), [decisions](docs/m0/DECISIONS.md), [audit](docs/m0/AUDIT.md).
 - Original manual: [v3.7 README (Italian)](docs/legacy/README-v3.7.md). Historical docs are retained for audit, not current installation instructions.
 - The original spotDL CLI creates MP3 files in the selected destination using controlled metadata and real fixture audio in the internal provider package. Live authorized provider access and public distribution remain open. See [desktop development](desktop/README.md#personal-windows-provider-trial-developer-only-not-a-release).
 - All processing must remain local. External sources must be authorized and respect access controls and applicable terms. No DRM circumvention.
